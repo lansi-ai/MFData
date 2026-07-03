@@ -3,6 +3,31 @@ let globalProxy = { url: '', type: 'http' };
 let fetchedData = [];
 let topicList = [];
 let lastExportFile = '';
+let currentTheme = 'light';
+
+// ========== 主题 ==========
+function applyTheme(theme) {
+  currentTheme = theme;
+  document.body.dataset.theme = theme;
+  document.getElementById('themeToggle').textContent = theme === 'dark' ? '☾' : '☀';
+  document.getElementById('themeToggle').title = theme === 'dark' ? '切换到亮色主题' : '切换到暗黑主题';
+}
+
+async function toggleTheme() {
+  const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+  applyTheme(newTheme);
+  try {
+    const cfg = await window.electronAPI.getConfig();
+    await window.electronAPI.saveConfig({ proxy: cfg.proxy || '', proxyType: cfg.proxyType || 'http', theme: newTheme });
+  } catch (e) { /* ignore */ }
+}
+
+async function loadTheme() {
+  try {
+    const cfg = await window.electronAPI.getConfig();
+    applyTheme(cfg.theme || 'light');
+  } catch (e) { applyTheme('light'); }
+}
 
 // ========== 工具函数 ==========
 function getTopicName(topicId) {
@@ -38,13 +63,13 @@ function escapeHtml(str) {
 
 // ========== 导航 ==========
 function setupNavigation() {
-  document.querySelectorAll('.nav-item, .mobile-tab').forEach(item => {
+  document.querySelectorAll('.nav-item').forEach(item => {
     item.addEventListener('click', () => {
       const pageId = item.getAttribute('data-page');
       if (!pageId) return;
 
-      document.querySelectorAll('.nav-item, .mobile-tab').forEach(n => n.classList.remove('active'));
-      document.querySelectorAll('.nav-item[data-page="'+pageId+'"], .mobile-tab[data-page="'+pageId+'"]').forEach(n => n.classList.add('active'));
+      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+      document.querySelectorAll('.nav-item[data-page="'+pageId+'"]').forEach(n => n.classList.add('active'));
 
       document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
       document.getElementById(pageId).classList.add('active');
@@ -52,6 +77,7 @@ function setupNavigation() {
       if (pageId === 'page-dashboard') loadDashboard();
       if (pageId === 'page-settings') refreshSettingsPage();
       if (pageId === 'page-history') loadHistoryPage();
+      if (pageId === 'page-datasource') loadDsApiKey();
     });
   });
 }
@@ -88,6 +114,8 @@ function getProxyUrl() { return globalProxy.url; }
 function getProxyType() { return globalProxy.type; }
 
 // ========== 版本检查 ==========
+let updateCheckInProgress = false;
+
 async function loadVersion() {
   try {
     const v = await window.electronAPI.getVersion();
@@ -101,44 +129,102 @@ async function loadVersion() {
 }
 
 async function checkUpdate() {
+  if (updateCheckInProgress) return;
+  updateCheckInProgress = true;
   const el = document.getElementById('sidebarVersion');
-  const orig = el.innerHTML;
   el.innerHTML = '检查中...';
   el.style.color = 'var(--warning)';
   try {
-    const data = await window.electronAPI.checkUpdate();
-    if (data.error) {
-      showModal('检测失败', '无法连接更新服务器', data.error + '\n请检查网络或代理设置。', [{ label: '关闭', primary: true }]);
-    } else if (data.hasUpdate) {
-      const changelog = (data.changelog || []).map(l => `<div class="changelog-item">${escapeHtml(l)}</div>`).join('');
-      showModal('发现新版本', `v${data.current} → v${data.remote}`, changelog, [
-        { label: '取消', onClick: () => { el.style.color = 'var(--error)'; } },
-        { label: '立即更新', primary: true, onClick: async () => {
-          el.innerHTML = '下载中...';
-          const upData = await window.electronAPI.doUpgrade();
-          if (upData.success) {
-            showModal('更新就绪', '', '安装包下载完成，程序即将退出。<br>请在弹出的安装向导中完成更新。', [
-              { label: '确定', primary: true }
-            ]);
-          } else {
-            showModal('下载失败', '', upData.error || '未知错误', [{ label: '关闭', primary: true }]);
+    await window.electronAPI.checkUpdate();
+  } catch (e) {
+    showModal('检测失败', '', e.message || '无法连接更新服务器', [{ label: '关闭', primary: true }]);
+  }
+  setTimeout(() => { updateCheckInProgress = false; }, 3000);
+}
+
+function setupUpdateListeners() {
+  const verEl = document.getElementById('sidebarVersion');
+
+  window.electronAPI.onUpdateStatus((data) => {
+    if (data.event === 'checking') {
+      verEl.innerHTML = '检查中...';
+      verEl.style.color = 'var(--warning)';
+    } else if (data.event === 'not-available') {
+      verEl.innerHTML = '已是最新';
+      verEl.style.color = 'var(--success)';
+      setTimeout(() => {
+        verEl.innerHTML = '检查更新';
+        verEl.style.color = '#555f7a';
+      }, 3000);
+    }
+  });
+
+  window.electronAPI.onUpdateAvailable((data) => {
+    verEl.innerHTML = '有新版本!';
+    verEl.style.color = '#e74c3c';
+    showModal('发现新版本', `v${data.version}`,
+      (data.releaseNotes || '') + '<br><br>是否立即下载更新？',
+      [
+        { label: '稍后', onClick: () => {
+          verEl.innerHTML = '有新版本!';
+          verEl.style.color = '#e74c3c';
+        }},
+        { label: '立即下载', primary: true, onClick: async () => {
+          verEl.innerHTML = '准备下载...';
+          // 显示进度条
+          document.getElementById('dlBar').style.width = '0%';
+          document.getElementById('dlPercent').textContent = '0%';
+          document.getElementById('downloadModal').style.display = 'block';
+          try {
+            await window.electronAPI.downloadUpdate();
+          } catch (e) {
+            showModal('下载失败', '', e.message || '未知错误', [{ label: '关闭', primary: true }]);
+            verEl.innerHTML = '检查更新';
+            verEl.style.color = '#555f7a';
           }
         }}
       ]);
-    } else {
-      showModal('已是最新版本', `v${data.current}`, '当前没有可用的更新。', [{ label: '好的', primary: true }]);
-      el.style.color = 'var(--success)';
-    }
-  } catch (e) {
-    showModal('检测失败', '', e.message, [{ label: '关闭', primary: true }]);
-  }
-  setTimeout(() => { el.innerHTML = orig; el.style.color = '#555f7a'; }, 2000);
+  });
+
+  let downloadModalId = null;
+  window.electronAPI.onUpdateProgress((data) => {
+    verEl.innerHTML = `下载 ${data.percent}%`;
+    // 显示进度弹窗（首次创建，后续更新）
+    if (!document.getElementById('downloadModal')) return;
+    document.getElementById('dlPercent').textContent = data.percent + '%';
+    const bar = document.getElementById('dlBar');
+    if (bar) bar.style.width = data.percent + '%';
+  });
+
+  window.electronAPI.onUpdateDownloaded(() => {
+    verEl.innerHTML = '安装更新';
+    verEl.style.color = '#e74c3c';
+    showModal('更新就绪', '',
+      '新版本已下载完成。点击"安装"将自动重启应用完成更新（无需手动安装）。',
+      [
+        { label: '稍后', onClick: () => {
+          verEl.innerHTML = '点击安装';
+          verEl.style.color = '#e74c3c';
+        }},
+        { label: '安装', primary: true, onClick: () => {
+          window.electronAPI.installUpdate();
+        }}
+      ]);
+  });
+
+  window.electronAPI.onUpdateError((data) => {
+    verEl.innerHTML = '检查更新';
+    verEl.style.color = '#555f7a';
+    showModal('更新出错', '', data.message || '未知错误', [{ label: '关闭', primary: true }]);
+  });
 }
 
 // ========== 页面初始化 ==========
 document.addEventListener('DOMContentLoaded', async () => {
   setupNavigation();
+  setupUpdateListeners();
   await loadProxyConfig();
+  await loadTheme();
   loadVersion();
   loadDashboard();
 
@@ -185,8 +271,8 @@ function showModal(title, sub, body, actions) {
   const ac = document.getElementById('modalActions');
   ac.innerHTML = '';
   (actions || []).forEach(a => {
-    const btn = document.createElement('button');
-    btn.className = a.primary ? 'btn btn-primary' : 'btn btn-cancel';
+    const btn = document.createElement('sl-button');
+    btn.variant = a.primary ? 'primary' : 'default';
     btn.textContent = a.label;
     btn.onclick = () => { hideModal(); if (a.onClick) a.onClick(); };
     ac.appendChild(btn);

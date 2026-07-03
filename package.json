@@ -1,7 +1,7 @@
 {
   "name": "beedata",
-  "version": "1.0.6",
-  "description": "铚滆渹鏁版嵁 - DailyView / TV Stats 鏁版嵁鎶撳彇宸ュ叿",
+  "version": "1.0.9",
+  "description": "蜜蜂数据 - DailyView / TV Stats 数据抓取工具",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -10,7 +10,7 @@
   },
   "build": {
     "appId": "com.beedata.tool",
-    "productName": "铚滆渹鏁版嵁",
+    "productName": "蜜蜂数据",
     "directories": {
       "output": "dist"
     },
@@ -27,34 +27,25 @@
     "electronDist": "node_modules/electron/dist",
     "win": {
       "target": "nsis",
-      "icon": null
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false
     },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+    "publish": {
+      "provider": "generic",
+      "url": ""
     }
   },
   "dependencies": {
-    "@capacitor-community/http": "^1.4.1",
-    "@capacitor/filesystem": "^8.1.2",
-    "@capacitor/share": "^8.0.1",
-    "@capgo/capacitor-file-picker": "^8.1.11",
     "axios": "^1.7.0",
     "cheerio": "^1.0.0",
+    "electron-updater": "^6.6.2",
     "exceljs": "^4.4.0",
     "https-proxy-agent": "^7.0.0",
     "socks-proxy-agent": "^8.0.0"
   },
   "devDependencies": {
-    "@capacitor/android": "^8.4.1",
-    "@capacitor/cli": "^8.4.1",
-    "@capacitor/core": "^8.4.1",
     "cos-nodejs-sdk-v5": "^2.15.4",
     "electron": "^42.4.1",
-    "electron-builder": "^26.0.12",
-    "nexe": "^5.0.0-beta.4",
-    "pkg": "^5.8.1"
+    "electron-builder": "^25.1.8"
   }
 }

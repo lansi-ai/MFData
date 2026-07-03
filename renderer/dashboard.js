@@ -52,6 +52,26 @@ function loadDashboardSources() {
       <div class="source-meta">
         <span>🌐 televisionstats.com</span><span>🔥 热度排行</span><span>📋 Excel 导出</span>
       </div>
+    </div>
+    <div class="source-card" onclick="navigateTo('page-fundex')">
+      <div class="source-header">
+        <div class="source-icon" style="background:#fff7ed;color:#f97316;">🇰🇷</div>
+        <div class="source-name">Fundex 排行</div>
+      </div>
+      <div class="source-desc">抓取 fundex.co.kr K-Content 网络话题度排名，每日更新 Top 10，支持韩剧/韩综。</div>
+      <div class="source-meta">
+        <span>🌐 fundex.co.kr</span><span>🇰🇷 K-Content</span><span>📋 Excel 导出</span>
+      </div>
+    </div>
+    <div class="source-card" onclick="navigateTo('page-datasource')">
+      <div class="source-header">
+        <div class="source-icon" style="background:#f5f3ff;color:#8b5cf6;">🤖</div>
+        <div class="source-name">推荐数据源</div>
+      </div>
+      <div class="source-desc">基于 DeepSeek AI 智能推荐全球影视排行榜网站，按区域分类展示，助力发现新数据源。</div>
+      <div class="source-meta">
+        <span>🤖 AI 推荐</span><span>🌏 全球数据源</span><span>📋 Excel 导出</span>
+      </div>
     </div>`;
 }
 
@@ -81,12 +101,13 @@ async function loadDashboardRecent() {
 }
 
 function navigateTo(pageId) {
-  document.querySelectorAll('.nav-item, .mobile-tab').forEach(n => n.classList.remove('active'));
-  document.querySelectorAll('.nav-item[data-page="'+pageId+'"], .mobile-tab[data-page="'+pageId+'"]').forEach(n => n.classList.add('active'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.querySelectorAll('.nav-item[data-page="'+pageId+'"]').forEach(n => n.classList.add('active'));
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.getElementById(pageId).classList.add('active');
   if (pageId === 'page-settings') refreshSettingsPage();
   if (pageId === 'page-history') loadHistoryPage();
+  if (pageId === 'page-datasource') loadDsApiKey();
 }
 
 function formatTime(iso) {

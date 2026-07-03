@@ -158,31 +158,51 @@ function setupIPC() {
 
   ipcMain.handle('api:config:get', () => {
     const c = loadConfig();
-    return { proxy: c.proxy || '', proxyType: c.proxyType || 'http' };
+    return { proxy: c.proxy || '', proxyType: c.proxyType || 'http', deepseekApiKey: c.deepseekApiKey || '', theme: c.theme || 'light' };
   });
 
   ipcMain.handle('api:config:save', (event, data) => {
-    saveConfig({ proxy: data.proxy || '', proxyType: data.proxyType || 'http' });
+    const cfg = loadConfig();
+    cfg.proxy = data.proxy || '';
+    cfg.proxyType = data.proxyType || 'http';
+    if (data.deepseekApiKey !== undefined) cfg.deepseekApiKey = data.deepseekApiKey;
+    if (data.theme !== undefined) cfg.theme = data.theme;
+    saveConfig(cfg);
     return { success: true };
   });
 
-  ipcMain.handle('api:test-proxy', async (event, data) => {
-    const agent = getProxyAgent(data.proxy || '', data.proxyType || 'http');
-    const opts = { timeout: 10000, headers: { 'User-Agent': 'Mozilla/5.0' } };
-    if (agent) { opts.httpsAgent = agent; opts.proxy = false; }
+  ipcMain.handle('api:open-external', async (event, url) => {
+    try { shell.openExternal(url); return { success: true }; } catch (e) { return { success: false, error: e.message }; }
+  });
 
-    const results = [];
-    for (const site of ['baidu.com', 'dailyview.tw', 'televisionstats.com']) {
+  ipcMain.handle('api:test-proxy', async (event, data) => {
+    const sites = ['baidu.com', 'dailyview.tw', 'televisionstats.com', 'www.fundex.co.kr'];
+    const agent = getProxyAgent(data.proxy || '', data.proxyType || 'http');
+
+    async function testOne(url, useProxy) {
+      const opts = { timeout: 8000, headers: { 'User-Agent': 'Mozilla/5.0' } };
+      if (useProxy && agent) { opts.httpsAgent = agent; opts.proxy = false; }
+      const start = Date.now();
       try {
-        const start = Date.now();
-        const rsp = await axios.get(`https://${site}`, opts);
-        const elapsed = Date.now() - start;
-        results.push({ site, success: true, statusCode: rsp.status, elapsed: `${elapsed}ms` });
+        const rsp = await axios.get(url, opts);
+        return { success: true, statusCode: rsp.status, elapsed: Date.now() - start };
       } catch (err) {
-        results.push({ site, success: false, error: err.message, hint: (err.code === 'ETIMEDOUT' || err.code === 'ECONNREFUSED') ? '连接超时，请检查代理' : err.message });
+        return { success: false, code: err.code, error: err.message };
       }
     }
-    return results;
+
+    const direct = {};
+    const proxy = {};
+    for (const site of sites) {
+      const url = `https://${site}`;
+      direct[site] = await testOne(url, false);
+      if (agent) {
+        proxy[site] = await testOne(url, true);
+      } else {
+        proxy[site] = null; // 未配置代理
+      }
+    }
+    return { direct, proxy };
   });
 
   ipcMain.handle('api:detect-proxy', () => {
@@ -197,7 +217,26 @@ function setupIPC() {
   });
 
   ipcMain.handle('api:check-update', async () => {
-    return updater.checkForUpdate();
+    try {
+      await updater.checkForUpdate();
+      return { requested: true };
+    } catch (err) {
+      return { error: err.message };
+    }
+  });
+
+  ipcMain.handle('api:download-update', async () => {
+    try {
+      await updater.downloadUpdate();
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('api:install-update', () => {
+    updater.quitAndInstall();
+    return { success: true };
   });
 
   ipcMain.handle('api:fetch', async (event, params) => {
@@ -267,9 +306,6 @@ function setupIPC() {
     const pUrl = proxy || cfg.proxy || '';
     const pType = proxyType || cfg.proxyType || 'http';
     try {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('fetch:progress', { page: 1, count: 0, runningTotal: 0 });
-      }
       const html = await fetchTVStatsHtml(date, pUrl, pType);
       const items = parseTVStatsHtml(html);
       addHistoryRecord({ type: 'fetch', source: 'TV Stats', date, count: items.length, status: 'success' });
@@ -327,15 +363,277 @@ function setupIPC() {
     }
   });
 
-  ipcMain.handle('api:upgrade', async () => {
-    const result = await updater.performUpgrade({
-      proxy: loadConfig().proxy,
-      proxyType: loadConfig().proxyType,
-    });
-    if (result.success) {
-      setTimeout(() => { app.quit(); }, 1000);
+  // ========== Fundex 抓取 ==========
+  async function fetchFundexData(proxyUrl, proxyType) {
+    // wcd format: YYYYWW (year + week number, Fundex uses Mon-start weeks)
+    const now = new Date();
+    const yearStart = new Date(now.getFullYear(), 0, 1);
+    const dayOfYear = Math.floor((now - yearStart) / 86400000);
+    // Fundex week: (dayOfYear + days from Mon to Jan 1) / 7, floored
+    const weekNum = Math.floor((dayOfYear + ((yearStart.getDay() + 6) % 7)) / 7);
+    // Try current week, then fall back one week (Fundex data lags)
+    const wcdCandidates = [
+      `${now.getFullYear()}${String(weekNum).padStart(2, '0')}`,
+      `${now.getFullYear()}${String(weekNum - 1).padStart(2, '0')}`,
+    ];
+
+    const params = {
+      wcd: wcdCandidates[0],
+      wtype: 'week',
+      perPage: 10,
+      pageoff: 0,
+      is_ott: 'ott',
+      cat_id: 'cat001',  // DRAMA only
+      order: 'oqpoint',
+      table: 'tvr_week_rank_nor_ott',
+    };
+
+    const url = 'https://www.fundex.co.kr/select/nowplay.getOqlistNew.do';
+    const agent = getProxyAgent(proxyUrl, proxyType);
+    const opts = {
+      timeout: 30000,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+        'Accept': 'application/json, text/javascript, */*; q=0.01',
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'Origin': 'https://www.fundex.co.kr',
+        'Referer': 'https://www.fundex.co.kr/fxmain.do',
+      },
+    };
+    if (agent) { opts.httpsAgent = agent; opts.proxy = false; }
+
+    // Try each wcd candidate until we get data
+    for (const wcd of wcdCandidates) {
+      params.wcd = wcd;
+      const qs = new URLSearchParams();
+      qs.append('param', JSON.stringify(params));
+      const res = await axios.post(url, qs.toString(), opts);
+      if (Array.isArray(res.data) && res.data.length > 0) {
+        return res.data;
+      }
     }
-    return result;
+    return []; // fallback: no data for any week
+  }
+
+  function parseFundexData(data) {
+    const items = [];
+    try {
+      const list = Array.isArray(data) ? data : [];
+      for (let i = 0; i < list.length; i++) {
+        const row = list[i];
+        const type = (row.cat_id === 'cat001') ? 'DRAMA' : 'NON-DRAMA';
+        const sharepoint = (row.cat_sharepoint != null) ? row.cat_sharepoint.toFixed(2) : ((row.total_sharepoint != null) ? row.total_sharepoint.toFixed(2) : '-');
+        items.push({
+          rank: i + 1,
+          title: row.pjname || '-',
+          engTitle: row.epjname || '-',
+          type,
+          date: formatFundexDate(row.startday),
+          network: row.class_name || '-',
+          buzzWorthiness: sharepoint + '%',
+        });
+      }
+    } catch (e) { /* parse error */ }
+    return items;
+  }
+
+  function formatFundexDate(d) {
+    if (!d) return '-';
+    const s = String(d);
+    if (s.length === 8) return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8);
+    if (s.length === 10 && s.includes('-')) return s;
+    return s;
+  }
+
+  async function exportFundexToExcel(items) {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('数据');
+    sheet.columns = [
+      { header: '排名', key: 'rank', width: 6 },
+      { header: '名称', key: 'title', width: 30 },
+      { header: '英文名', key: 'engTitle', width: 30 },
+      { header: '类型', key: 'type', width: 10 },
+      { header: '日期', key: 'date', width: 12 },
+      { header: '平台', key: 'network', width: 16 },
+      { header: '话题度', key: 'buzzWorthiness', width: 10 },
+    ];
+    items.forEach((item, idx) => {
+      const row = sheet.addRow(item);
+      row.getCell(1).alignment = { horizontal: 'center' };
+      row.getCell(7).alignment = { horizontal: 'center' };
+      if (idx % 2 === 0) row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+    });
+    const now = new Date();
+    const ds = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
+    const filename = `fundex_${ds}.xlsx`;
+    const filepath = path.join(__dirname, filename);
+    await workbook.xlsx.writeFile(filepath);
+    return { filepath, filename };
+  }
+
+  ipcMain.handle('api:fundex:fetch', async (event, params) => {
+    const { proxy, proxyType } = params;
+    const cfg = loadConfig();
+    const pUrl = proxy || cfg.proxy || '';
+    const pType = proxyType || cfg.proxyType || 'http';
+    try {
+      const data = await fetchFundexData(pUrl, pType);
+      const items = parseFundexData(data);
+      addHistoryRecord({ type: 'fetch', source: 'Fundex', count: items.length, status: 'success' });
+      return { success: true, count: items.length, items };
+    } catch (err) {
+      addHistoryRecord({ type: 'fetch', source: 'Fundex', count: 0, status: 'failed', error: err.message });
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('api:fundex:export', async (event, params) => {
+    try {
+      const result = await exportFundexToExcel(params.items || []);
+      addHistoryRecord({ type: 'export', source: 'Fundex', count: (params.items || []).length, status: 'success', filename: result.filename });
+      return { success: true, ...result };
+    } catch (err) {
+      addHistoryRecord({ type: 'export', source: 'Fundex', status: 'failed', error: err.message });
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ========== 推荐数据源 (DeepSeek AI) ==========
+  async function callDeepSeek(apiKey, proxyUrl, proxyType) {
+    const systemPrompt = `你是一个全球影视/娱乐数据源推荐专家。请根据用户要求，推荐全球范围内提供影视排行榜、热度指数、收视率等数据的网站。
+你必须只返回严格的 JSON，格式如下：
+{
+  "categories": [
+    {
+      "name": "亚太",
+      "subcategories": [
+        {
+          "name": "中国大陆",
+          "sites": [
+            { "name": "网站名称", "url": "https://...", "description": "简短描述（15字以内）" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+
+分类体系：
+- 一级分类：亚太、欧美、非洲、中东
+- 二级分类（亚太）：中国大陆、台湾、香港、日本、韩国、印度、泰国、越南、印尼、马来西亚、菲律宾、新加坡
+- 二级分类（欧美）：美国、英国、法国、德国、意大利、西班牙、加拿大、澳大利亚、俄罗斯、巴西、墨西哥
+- 二级分类（非洲）：尼日利亚、南非、肯尼亚、埃及
+- 二级分类（中东）：阿联酋、沙特、土耳其、以色列
+
+注意：
+1. 每个二级分类推荐 1-3 个网站
+2. 已有数据源（DailyView 台湾、TelevisionStats 全球、Fundex 韩国）不要再推荐
+3. URL 必须是真实有效的网站地址
+4. 推荐影视/综艺/娱乐排行榜类网站，不是视频播放网站
+5. 只推荐有公开排行数据的网站`;
+
+    const userPrompt = `推荐全球影视/娱乐排行榜数据网站。已有数据源：DailyView（台湾）、TelevisionStats（全球）、Fundex（韩国）。请按分类推荐其他类似的数据排行网站。每个二级分类推荐 1-3 个。`;
+
+    const agent = getProxyAgent(proxyUrl, proxyType);
+    const opts = {
+      timeout: 120000,
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+    };
+    if (agent) { opts.httpsAgent = agent; opts.proxy = false; }
+
+    const res = await axios.post('https://api.deepseek.com/chat/completions', {
+      model: 'deepseek-v4-flash',
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      response_format: { type: 'json_object' },
+      max_tokens: 4096,
+    }, opts);
+
+    const content = res.data?.choices?.[0]?.message?.content;
+    if (!content) throw new Error('DeepSeek 返回为空');
+    return JSON.parse(content);
+  }
+
+  function parseDatasourceRecommendations(aiResult) {
+    const items = [];
+    try {
+      const cats = aiResult.categories || [];
+      for (const cat of cats) {
+        const subs = cat.subcategories || [];
+        for (const sub of subs) {
+          const sites = sub.sites || [];
+          for (const site of sites) {
+            items.push({
+              category: cat.name,
+              subcategory: sub.name,
+              name: site.name,
+              url: site.url,
+              description: site.description || '',
+            });
+          }
+        }
+      }
+    } catch (e) { /* parse error */ }
+    return items;
+  }
+
+  async function exportDatasourceToExcel(items) {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('推荐数据源');
+    sheet.columns = [
+      { header: '一级分类', key: 'category', width: 8 },
+      { header: '二级分类', key: 'subcategory', width: 12 },
+      { header: '网站名称', key: 'name', width: 28 },
+      { header: '网址', key: 'url', width: 40 },
+      { header: '描述', key: 'description', width: 36 },
+    ];
+    items.forEach((item, idx) => {
+      const row = sheet.addRow(item);
+      row.getCell(1).alignment = { horizontal: 'center' };
+      row.getCell(2).alignment = { horizontal: 'center' };
+      if (idx % 2 === 0) row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+    });
+    const now = new Date();
+    const ds = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
+    const filename = `datasource_推荐数据源_${ds}.xlsx`;
+    const filepath = path.join(__dirname, filename);
+    await workbook.xlsx.writeFile(filepath);
+    return { filepath, filename };
+  }
+
+  ipcMain.handle('api:datasource:fetch', async (event, params) => {
+    const { apiKey, proxy, proxyType } = params;
+    const cfg = loadConfig();
+    const pUrl = proxy || cfg.proxy || '';
+    const pType = proxyType || cfg.proxyType || 'http';
+
+    if (!apiKey) return { success: false, error: '请先配置 DeepSeek API Key' };
+
+    try {
+      const aiResult = await callDeepSeek(apiKey, pUrl, pType);
+      const items = parseDatasourceRecommendations(aiResult);
+      addHistoryRecord({ type: 'fetch', source: '推荐数据源', count: items.length, status: 'success' });
+      return { success: true, count: items.length, items, raw: aiResult };
+    } catch (err) {
+      addHistoryRecord({ type: 'fetch', source: '推荐数据源', count: 0, status: 'failed', error: err.message });
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('api:datasource:export', async (event, params) => {
+    try {
+      const result = await exportDatasourceToExcel(params.items || []);
+      addHistoryRecord({ type: 'export', source: '推荐数据源', count: (params.items || []).length, status: 'success', filename: result.filename });
+      return { success: true, ...result };
+    } catch (err) {
+      addHistoryRecord({ type: 'export', source: '推荐数据源', status: 'failed', error: err.message });
+      return { success: false, error: err.message };
+    }
   });
 
   ipcMain.handle('api:open-file', async (event, filepath) => {
@@ -388,5 +686,5 @@ function copyDirSync(src, dest, preserveFiles = []) {
   }
 }
 
-app.whenReady().then(() => { setupIPC(); createWindow(); });
+app.whenReady().then(() => { setupIPC(); createWindow(); updater.setupAutoUpdater(mainWindow); });
 app.on('window-all-closed', () => { app.quit(); process.exit(0); });

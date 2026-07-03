@@ -4,14 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>蜜蜂数据</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.20.1/cdn/themes/light.css">
   <link rel="stylesheet" href="styles.css">
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.20.1/cdn/shoelace-autoloader.js"></script>
 </head>
 <body>
   <div class="titlebar">
     <img src="bee-icon.png" class="title-logo">
     <h1>蜜蜂数据 v<span id="titleVersion">1.0.5</span></h1>
     <span id="proxyIndicator" class="proxy-indicator off">未配置代理</span>
-    <span class="badge" id="titleBadge">v1.0.5</span>
+    <span class="badge" id="titleBadge">v1.0.9</span>
+    <span id="themeToggle" class="theme-toggle" onclick="toggleTheme()" title="切换主题">☀</span>
   </div>
 
   <div class="main-layout">
@@ -25,6 +28,12 @@
       </div>
       <div class="nav-item" data-page="page-tvstats">
         <span class="icon">📺</span>TV Stats 排行
+      </div>
+      <div class="nav-item" data-page="page-fundex">
+        <span class="icon">🇰🇷</span>Fundex 排行
+      </div>
+      <div class="nav-item" data-page="page-datasource">
+        <span class="icon">🤖</span>推荐数据源
       </div>
       <div class="nav-section">系统</div>
       <div class="nav-item" data-page="page-settings">
@@ -45,7 +54,7 @@
       <div class="page active" id="page-dashboard">
         <div class="stats-row" id="dashStats"></div>
         <div class="sources-grid" id="dashSources"></div>
-        <div class="card" style="margin-top:6px;">
+        <sl-card style="margin-top:6px;">
           <div class="card-title"><span class="icon">📌</span> 最近记录</div>
           <div class="table-wrapper" style="max-height:320px;">
             <table style="table-layout:auto;">
@@ -53,40 +62,42 @@
               <tbody id="dashRecent"><tr><td colspan="5" style="text-align:center;padding:20px;color:var(--text-muted);">加载中...</td></tr></tbody>
             </table>
           </div>
-        </div>
+        </sl-card>
       </div>
 
       <!-- ========== DailyView ========== -->
       <div class="page" id="page-dailyview">
-        <div class="card">
+        <sl-card>
           <div class="card-title"><span class="icon">⚙</span> 抓取设置</div>
           <div class="form-row">
             <div class="form-group">
               <label>话题分类</label>
-              <select id="topicId" style="min-width:220px;"><option value="">加载中...</option></select>
+              <sl-select id="topicId" style="min-width:220px;">
+                <sl-option value="">加载中...</sl-option>
+              </sl-select>
             </div>
             <div class="form-group">
               <label>时间范围</label>
-              <select id="range">
-                <option value="1">今日</option>
-                <option value="7" selected>本周</option>
-                <option value="30">本月</option>
-              </select>
+              <sl-select id="range" value="7">
+                <sl-option value="1">今日</sl-option>
+                <sl-option value="7">本周</sl-option>
+                <sl-option value="30">本月</sl-option>
+              </sl-select>
             </div>
           </div>
           <div class="hint" style="margin-top:8px;">💡 代理配置在「全局设置」页面统一管理。</div>
           <div class="form-row" style="margin-top:14px;">
-            <button class="btn btn-primary" id="btnFetch" onclick="startFetch()">抓取数据</button>
-            <button class="btn btn-outline btn-sm" onclick="clearAll()">清除数据</button>
+            <sl-button variant="primary" id="btnFetch" onclick="startFetch()">抓取数据</sl-button>
+            <sl-button onclick="clearAll()">清除数据</sl-button>
           </div>
           <div id="statusBar" class="status-bar"></div>
-        </div>
-        <div class="card" id="dataCard" style="display:none;">
+        </sl-card>
+        <sl-card id="dataCard" style="display:none;">
           <div class="card-title"><span class="icon">📋</span> 抓取结果</div>
           <div class="data-summary" id="dataSummary"></div>
           <div style="display:flex; gap:10px; margin-bottom:14px; flex-wrap:wrap; align-items:center;">
-            <button class="btn btn-success" id="btnExport" onclick="exportData()">导出 Excel</button>
-            <button class="btn btn-outline btn-sm" onclick="previewPrint()">打印预览</button>
+            <sl-button variant="success" id="btnExport" onclick="exportData()">导出 Excel</sl-button>
+            <sl-button size="small" onclick="previewPrint()">打印预览</sl-button>
             <div style="margin-left:auto; display:flex; gap:6px; align-items:center;" id="pagination"></div>
           </div>
           <div class="table-wrapper">
@@ -98,34 +109,34 @@
               <tbody id="tableBody"></tbody>
             </table>
           </div>
-        </div>
-        <div class="card" id="emptyCard">
+        </sl-card>
+        <sl-card id="emptyCard">
           <div class="empty-state"><div class="icon">📡</div><p>点击「抓取数据」开始获取 DailyView 周榜</p></div>
-        </div>
+        </sl-card>
       </div>
 
       <!-- ========== TV Stats ========== -->
       <div class="page" id="page-tvstats">
-        <div class="card">
+        <sl-card>
           <div class="card-title"><span class="icon">⚙</span> 抓取设置</div>
           <div class="form-row">
             <div class="form-group">
               <label>日期</label>
-              <input type="date" id="tvDate">
+              <sl-input type="date" id="tvDate"></sl-input>
             </div>
           </div>
           <div class="hint" style="margin-top:8px;">💡 默认昨天日期。TelevisionStats 每日更新全球电视剧热度排行。</div>
           <div class="form-row" style="margin-top:14px;">
-            <button class="btn btn-primary" id="btnTVFetch" onclick="startTVFetch()">抓取数据</button>
-            <button class="btn btn-outline btn-sm" onclick="clearTVAll()">清除数据</button>
+            <sl-button variant="primary" id="btnTVFetch" onclick="startTVFetch()">抓取数据</sl-button>
+            <sl-button onclick="clearTVAll()">清除数据</sl-button>
           </div>
           <div id="tvStatusBar" class="status-bar"></div>
-        </div>
-        <div class="card" id="tvDataCard" style="display:none;">
+        </sl-card>
+        <sl-card id="tvDataCard" style="display:none;">
           <div class="card-title"><span class="icon">📋</span> 抓取结果</div>
           <div class="data-summary" id="tvDataSummary"></div>
           <div style="display:flex; gap:10px; margin-bottom:14px; flex-wrap:wrap; align-items:center;">
-            <button class="btn btn-success" id="btnTVExport" onclick="exportTVData()">导出 Excel</button>
+            <sl-button variant="success" id="btnTVExport" onclick="exportTVData()">导出 Excel</sl-button>
             <div style="margin-left:auto; display:flex; gap:6px; align-items:center;" id="tvPagination"></div>
           </div>
           <div class="table-wrapper">
@@ -134,15 +145,82 @@
               <tbody id="tvTableBody"></tbody>
             </table>
           </div>
-        </div>
-        <div class="card" id="tvEmptyCard">
+        </sl-card>
+        <sl-card id="tvEmptyCard">
           <div class="empty-state"><div class="icon">📺</div><p>选择日期后点击「抓取数据」获取 Television Stats 排行</p></div>
-        </div>
+        </sl-card>
+      </div>
+
+      <!-- ========== Fundex ========== -->
+      <div class="page" id="page-fundex">
+        <sl-card>
+          <div class="card-title"><span class="icon">⚙</span> 抓取设置</div>
+          <div class="hint" style="margin-top:8px;">💡 Fundex 每日统计 K-Content（韩剧/韩综）网络话题度排行 Top 10。</div>
+          <div class="form-row" style="margin-top:14px;">
+            <sl-button variant="primary" id="btnFundexFetch" onclick="startFundexFetch()">抓取数据</sl-button>
+            <sl-button onclick="clearFundexAll()">清除数据</sl-button>
+          </div>
+          <div id="fundexStatusBar" class="status-bar"></div>
+        </sl-card>
+        <sl-card id="fundexDataCard" style="display:none;">
+          <div class="card-title"><span class="icon">📋</span> 抓取结果</div>
+          <div class="data-summary" id="fundexDataSummary"></div>
+          <div style="display:flex; gap:10px; margin-bottom:14px;">
+            <sl-button variant="success" id="btnFundexExport" onclick="exportFundexData()">导出 Excel</sl-button>
+          </div>
+          <div class="table-wrapper">
+            <table>
+              <thead><tr>
+                <th style="width:60px;">排名</th>
+                <th>名称</th>
+                <th>英文名</th>
+                <th style="width:70px;">类型</th>
+                <th style="width:90px;">日期</th>
+                <th style="width:110px;">平台</th>
+                <th style="width:70px;">话题度</th>
+              </tr></thead>
+              <tbody id="fundexTableBody"></tbody>
+            </table>
+          </div>
+        </sl-card>
+        <sl-card id="fundexEmptyCard">
+          <div class="empty-state"><div class="icon">🇰🇷</div><p>点击「抓取数据」获取 Fundex K-Content 话题度排行</p></div>
+        </sl-card>
+      </div>
+
+      <!-- ========== 推荐数据源 ========== -->
+      <div class="page" id="page-datasource">
+        <sl-card>
+          <div class="card-title"><span class="icon">⚙</span> 推荐设置</div>
+          <div class="hint" style="margin-top:8px;">💡 调用 DeepSeek AI 分析全球影视数据源，推荐类似排行网站。API Key 在 <a href="#" onclick="shell.openExternal('https://platform.deepseek.com/api_keys')" style="color:var(--primary);">platform.deepseek.com</a> 获取。</div>
+          <div class="form-row" style="margin-top:14px; align-items:flex-end;">
+            <div class="form-group">
+              <label>DeepSeek API Key</label>
+              <sl-input id="dsApiKey" type="password" placeholder="sk-..." disabled></sl-input>
+            </div>
+            <sl-button id="btnEditDsKey" onclick="enableDsApiKeyEdit()">修改</sl-button>
+            <sl-button variant="primary" id="btnSaveDsKey" onclick="saveDsApiKey()" style="display:none;">保存 Key</sl-button>
+          </div>
+          <div class="form-row" style="margin-top:14px;">
+            <sl-button variant="primary" id="btnDsRecommend" onclick="startDatasourceRecommend()">获取推荐</sl-button>
+            <sl-button id="btnDsExport" onclick="exportDatasourceData()" disabled>导出 Excel</sl-button>
+            <sl-button onclick="clearDatasourceAll()">清除结果</sl-button>
+          </div>
+          <div id="dsStatusBar" class="status-bar"></div>
+        </sl-card>
+        <sl-card id="dsDataCard" style="display:none;">
+          <div class="card-title"><span class="icon">🌐</span> 推荐结果</div>
+          <div class="data-summary" id="dsDataSummary"></div>
+          <div id="dsResults"></div>
+        </sl-card>
+        <sl-card id="dsEmptyCard">
+          <div class="empty-state"><div class="icon">🤖</div><p>配置 API Key 后点击「获取推荐」发现全球数据源</p></div>
+        </sl-card>
       </div>
 
       <!-- ========== 抓取记录 ========== -->
       <div class="page" id="page-history">
-        <div class="card">
+        <sl-card>
           <div class="card-title"><span class="icon">📋</span> 抓取记录</div>
           <div class="table-wrapper" style="max-height:500px;">
             <table style="table-layout:auto;">
@@ -150,32 +228,37 @@
               <tbody id="historyBody"><tr><td colspan="7" style="text-align:center;padding:30px;color:var(--text-muted);">加载中...</td></tr></tbody>
             </table>
           </div>
-        </div>
+        </sl-card>
       </div>
 
       <!-- ========== 全局设置 ========== -->
       <div class="page" id="page-settings">
-        <div class="card">
+        <sl-card>
           <div class="card-title"><span class="icon">🌐</span> 代理设置</div>
           <div class="setting-section">
+            <div class="proxy-status" id="proxyStatus">
+              <span class="proxy-dot" id="proxyDot"></span>
+              <span id="proxyStatusText">未配置</span>
+            </div>
             <h3>代理配置</h3>
             <div class="setting-row">
               <label>代理地址</label>
-              <input type="text" id="settingsProxyUrl" placeholder="http://127.0.0.1:7890">
+              <sl-input id="settingsProxyUrl" placeholder="http://127.0.0.1:7890" disabled></sl-input>
             </div>
             <div class="setting-row">
               <label>代理类型</label>
-              <select id="settingsProxyType">
-                <option value="http">HTTP 代理</option>
-                <option value="socks5">SOCKS5 代理</option>
-              </select>
+              <sl-select id="settingsProxyType" disabled>
+                <sl-option value="http">HTTP 代理</sl-option>
+                <sl-option value="socks5">SOCKS5 代理</sl-option>
+              </sl-select>
             </div>
             <div class="setting-row">
               <label></label>
-              <div>
-                <button class="btn btn-primary" onclick="saveAndApplyProxy()">保存并应用</button>
-                <button class="btn btn-outline btn-sm" onclick="testProxy()" style="margin-left:8px;">测试连接</button>
-                <button class="btn btn-outline btn-sm" onclick="autoDetectProxy()" style="margin-left:8px;">自动检测</button>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <sl-button variant="primary" id="btnSaveProxy" onclick="saveAndApplyProxy()" style="display:none;">保存并应用</sl-button>
+                <sl-button id="btnEditProxy" onclick="enableProxyEdit()">修改</sl-button>
+                <sl-button onclick="testProxy()">测试连接</sl-button>
+                <sl-button onclick="autoDetectProxy()">自动检测</sl-button>
                 <span id="testResult" class="test-result"></span>
               </div>
             </div>
@@ -183,40 +266,39 @@
           <hr class="sep">
           <div class="setting-section">
             <h3>连接测试记录</h3>
-            <div id="connectionLog" style="font-size:13px; color:var(--text-secondary); min-height:40px; padding:10px; background:#fafafa; border-radius:6px; line-height:1.6;">
+            <div id="connectionLog" class="connection-log">
               暂无测试记录
             </div>
           </div>
-        </div>
+        </sl-card>
       </div>
 
     </div>
   </div>
 
-  <div class="mobile-tabs" id="mobileTabs">
-    <div class="mobile-tab active" data-page="page-dashboard"><span class="icon">🏠</span>首页</div>
-    <div class="mobile-tab" data-page="page-dailyview"><span class="icon">📈</span>DailyView</div>
-    <div class="mobile-tab" data-page="page-tvstats"><span class="icon">📺</span>TV Stats</div>
-    <div class="mobile-tab" data-page="page-settings"><span class="icon">⚙</span>设置</div>
-    <div class="mobile-tab" data-page="page-history"><span class="icon">📋</span>记录</div>
-  </div>
+
 
   <div class="modal-overlay" id="modalOverlay">
     <div class="modal">
       <h2 id="modalTitle"></h2>
       <div class="modal-sub" id="modalSub"></div>
       <div class="modal-body" id="modalBody"></div>
+      <div id="downloadModal" style="display:none; margin-top:12px;">
+        <div class="download-bar-track"><div class="download-bar-fill" id="dlBar"></div></div>
+        <div class="download-percent" id="dlPercent">0%</div>
+      </div>
       <div class="modal-actions" id="modalActions"></div>
     </div>
   </div>
 
   <script src="exceljs.min.js"></script>
-  <script src="capacitor-bridge.js"></script>
   <script src="app.js"></script>
   <script src="dashboard.js"></script>
   <script src="dailyview.js"></script>
   <script src="tvstats.js"></script>
+  <script src="fundex.js"></script>
   <script src="settings.js"></script>
   <script src="history.js"></script>
+  <script src="datasource.js"></script>
 </body>
 </html>

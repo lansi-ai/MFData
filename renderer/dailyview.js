@@ -13,6 +13,7 @@ async function startFetch() {
   setStatus('info', '<span class="spinner"></span>正在请求第 1 页...');
 
   const progressHandler = (d) => {
+    if (!document.getElementById('page-dailyview').classList.contains('active')) return;
     pageCount = d.page;
     totalSoFar = d.runningTotal;
     setStatus('info', '<span class="spinner"></span>已抓取第 ' + d.page + ' 页（' + d.count + ' 条），累计 ' + totalSoFar + ' 条');
@@ -68,15 +69,15 @@ function renderPagination() {
   if (fetchedData.length <= 10) { pg.innerHTML = ''; return; }
 
   let html = `<span style="font-size:13px;color:var(--text-secondary);">第 ${currentPage}/${totalPages} 页</span>`;
-  html += `<button class="btn btn-outline btn-sm" onclick="goPage(1)" ${currentPage===1?'disabled':''}>«</button>`;
-  html += `<button class="btn btn-outline btn-sm" onclick="goPage(${currentPage-1})" ${currentPage===1?'disabled':''}>‹</button>`;
-  html += `<button class="btn btn-outline btn-sm" onclick="goPage(${currentPage+1})" ${currentPage===totalPages?'disabled':''}>›</button>`;
-  html += `<button class="btn btn-outline btn-sm" onclick="goPage(${totalPages})" ${currentPage===totalPages?'disabled':''}>»</button>`;
-  html += `<select style="height:30px;font-size:13px;margin-left:6px;border:1px solid var(--border);border-radius:4px;padding:0 4px;" onchange="setPageSize(this.value)">`;
+  html += `<sl-button size="small" onclick="goPage(1)" ${currentPage===1?'disabled':''}>«</sl-button>`;
+  html += `<sl-button size="small" onclick="goPage(${currentPage-1})" ${currentPage===1?'disabled':''}>‹</sl-button>`;
+  html += `<sl-button size="small" onclick="goPage(${currentPage+1})" ${currentPage===totalPages?'disabled':''}>›</sl-button>`;
+  html += `<sl-button size="small" onclick="goPage(${totalPages})" ${currentPage===totalPages?'disabled':''}>»</sl-button>`;
+  html += `<sl-select size="small" value="${pageSize}" style="margin-left:6px;" onchange="setPageSize(this.value)">`;
   [10, 20, 30, 50].forEach(n => {
-    html += `<option value="${n}" ${pageSize===n?'selected':''}>${n} 条/页</option>`;
+    html += `<sl-option value="${n}">${n} 条/页</sl-option>`;
   });
-  html += `</select>`;
+  html += `</sl-select>`;
   pg.innerHTML = html;
 }
 
