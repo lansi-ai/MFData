@@ -1,0 +1,416 @@
+/* ==========================================================================
+ * TBeeDataMan — Win11 Fluent Design System v3
+ * ==========================================================================
+ * 纯色背景方案（无毛玻璃透明效果）
+ *   Sidebar:    #14141c / #f0f0f5
+ *   Main base:  #1a1a24 / #f5f5fa
+ *   Cards:      #1e1e2a / #fafafd
+ *   Action bar: #1c1c28 / #f8f8fc
+ * ========================================================================== */
+
+/* ------ CSS Variables ------ */
+:root {
+  --tb-radius: 12px;
+  --tb-radius-sm: 8px;
+  --tb-transition: 60ms cubic-bezier(0.4, 0, 0.2, 1);
+  --tb-transition-slow: 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ==========================================================================
+ *  Reset — 纯色底色
+ * ========================================================================== */
+*,
+*::before,
+*::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+  font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background: #1a1a24 !important;
+}
+
+[data-mantine-color-scheme="light"] body,
+[data-mantine-color-scheme="light"] #root {
+  background: #f5f5fa !important;
+}
+
+/* ==========================================================================
+ *  Titlebar (custom frameless)
+ * ========================================================================== */
+.titlebar {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.titlebar .no-drag,
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.win-btn {
+  width: 46px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  transition: background var(--tb-transition);
+  -webkit-app-region: no-drag;
+}
+
+.win-btn:hover {
+  background: rgba(128, 128, 128, 0.10);
+}
+
+.win-btn.close:hover {
+  background: #c42b1c;
+  color: white;
+}
+
+/* ==========================================================================
+ *  Button Variant Styles
+ *  主按钮：系统强调色渐变 + hover 上浮阴影
+ *  次要按钮：低饱和深灰底色 + hover 微调
+ * ========================================================================== */
+
+/* ------ Primary filled = accent 渐变 ------ */
+.mantine-Button-root[data-variant="filled"] {
+  background: linear-gradient(135deg, var(--mantine-color-accent-6), var(--mantine-color-accent-8)) !important;
+  border: none !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(91, 106, 240, 0.15);
+  transition: all 60ms ease, box-shadow 60ms ease, transform 60ms ease !important;
+}
+
+.mantine-Button-root[data-variant="filled"]:hover {
+  box-shadow: 0 4px 20px rgba(91, 106, 240, 0.35), 0 0 0 1px rgba(91, 106, 240, 0.25) !important;
+  transform: translateY(-1px) !important;
+  filter: brightness(1.05);
+}
+
+.mantine-Button-root[data-variant="filled"]:active {
+  transform: translateY(0) !important;
+  filter: brightness(0.95);
+}
+
+/* ------ Default / secondary：低饱和深灰 ------ */
+.mantine-Button-root[data-variant="default"] {
+  background: rgba(128, 128, 128, 0.08) !important;
+  border: 1px solid rgba(128, 128, 128, 0.12) !important;
+  color: var(--mantine-color-text) !important;
+  transition: all 60ms ease, box-shadow 60ms ease, transform 60ms ease !important;
+}
+
+.mantine-Button-root[data-variant="default"]:hover {
+  background: rgba(128, 128, 128, 0.14) !important;
+  border-color: rgba(128, 128, 128, 0.18) !important;
+}
+
+/* ------ Light / Subtle ------ */
+.mantine-Button-root[data-variant="light"]:hover {
+  filter: brightness(1.08);
+}
+
+.mantine-Button-root[data-variant="subtle"]:hover {
+  background: rgba(128, 128, 128, 0.08) !important;
+}
+
+/* ------ Disabled ------ */
+.mantine-Button-root[data-disabled="true"] {
+  opacity: 0.38 !important;
+  pointer-events: none !important;
+}
+
+/* ==========================================================================
+ *  Input / Select — dark mode 暗色输入框样式
+ * ========================================================================== */
+[data-mantine-color-scheme="dark"] .mantine-Input-input {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+[data-mantine-color-scheme="dark"] .mantine-Input-input:focus {
+  border-color: var(--mantine-color-accent-5) !important;
+  box-shadow: 0 0 0 2px rgba(91, 106, 240, 0.15) !important;
+}
+
+[data-mantine-color-scheme="dark"] .mantine-Input-input::placeholder {
+  color: rgba(255, 255, 255, 0.28) !important;
+}
+
+/* ------ Date input calendar icon fix ------ */
+[data-mantine-color-scheme="dark"] input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.7);
+}
+
+/* ==========================================================================
+ *  Table — 暗色模式适配
+ * ========================================================================== */
+[data-mantine-color-scheme="dark"] .mantine-Table-table thead tr th {
+  background: rgba(255, 255, 255, 0.03) !important;
+  color: rgba(255, 255, 255, 0.55) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+  font-weight: 500;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+[data-mantine-color-scheme="dark"] .mantine-Table-table tbody tr td {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04) !important;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+[data-mantine-color-scheme="dark"] .mantine-Table-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.03) !important;
+}
+
+/* ==========================================================================
+ *  Navbar container — 纯色背景
+ * ========================================================================== */
+.navbar-glass {
+  background: transparent !important;
+  border: none !important;
+}
+
+/* ==========================================================================
+ *  数据卡片：纯色深色底 + 细边框 + 低饱和渐变
+ * ========================================================================== */
+.data-card {
+  border-radius: var(--tb-radius);
+  background: #1e1e2a;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 4px 16px rgba(0, 0, 0, 0.10);
+  transition: box-shadow var(--tb-transition-slow), transform var(--tb-transition);
+}
+
+[data-mantine-color-scheme="light"] .data-card {
+  background: #fafafd;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.02),
+    0 4px 14px rgba(0, 0, 0, 0.04);
+}
+
+/* ==========================================================================
+ *  操作栏 Action Bar 纯色卡片
+ * ========================================================================== */
+.action-bar {
+  border-radius: var(--tb-radius);
+  background: #1c1c28;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 4px 12px rgba(0, 0, 0, 0.08);
+  transition: box-shadow var(--tb-transition);
+}
+
+[data-mantine-color-scheme="light"] .action-bar {
+  background: #f8f8fc;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.01),
+    0 4px 10px rgba(0, 0, 0, 0.03);
+}
+
+/* ==========================================================================
+ *  Empty State Card — 纯色底 + 低饱和蓝灰调 + 图标蓝色外发光
+ * ========================================================================== */
+.empty-card {
+  border-radius: var(--tb-radius);
+  background: #1e1e2a;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 8px 24px rgba(0, 0, 0, 0.08);
+  transition: box-shadow var(--tb-transition-slow), transform var(--tb-transition);
+}
+
+[data-mantine-color-scheme="dark"] .empty-card {
+  background: #1e1e2a;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 8px 28px rgba(0, 0, 0, 0.14);
+}
+
+[data-mantine-color-scheme="light"] .empty-card {
+  background: #fafafd;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+/* 图标微弱蓝色外发光 */
+.icon-glow {
+  filter: drop-shadow(0 0 20px rgba(91, 106, 240, 0.35));
+  opacity: 0.5;
+}
+
+/* ==========================================================================
+ *  Sidebar NavLink — 选中高亮竖条 + hover 渐变微动效
+ * ========================================================================== */
+.mantine-NavLink-root {
+  transition: background 60ms ease, transform 60ms ease, border-color 60ms ease !important;
+  border-radius: 8px !important;
+  margin: 2px 6px !important;
+  /* 默认状态透明左边界 */
+  border-left: 4px solid transparent !important;
+}
+
+/* hover：柔和渐变背景 */
+.mantine-NavLink-root:hover {
+  transform: scale(1.02);
+  background: linear-gradient(90deg,
+      rgba(128, 128, 128, 0.08) 0%,
+      rgba(128, 128, 128, 0.04) 100%) !important;
+}
+
+/* 选中态：4px 加粗主题色左竖条 + 渐变高亮背景 */
+.mantine-NavLink-root[data-active="true"] {
+  background: linear-gradient(90deg,
+      rgba(91, 106, 240, 0.15) 0%,
+      rgba(91, 106, 240, 0.06) 100%) !important;
+  border-left: 4px solid var(--mantine-color-accent-5) !important;
+}
+
+.mantine-NavLink-root[data-active="true"]:hover {
+  background: linear-gradient(90deg,
+      rgba(91, 106, 240, 0.20) 0%,
+      rgba(91, 106, 240, 0.10) 100%) !important;
+}
+
+/* ==========================================================================
+ *  Smooth page & table transitions
+ * ========================================================================== */
+.mantine-AppShell-main {
+  transition: background 400ms ease !important;
+}
+
+.mantine-Table-table td,
+.mantine-Table-table th {
+  transition: background 60ms ease, color 60ms ease !important;
+}
+
+/* ==========================================================================
+ *  Scrollbar — thin & transparent
+ * ========================================================================== */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.25);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.4);
+}
+
+[data-mantine-color-scheme="dark"] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+[data-mantine-color-scheme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* ==========================================================================
+ *  Text Hierarchy — 三层对比度系统
+ *  标题：纯白高亮度
+ *  正文：浅灰
+ *  辅助：弱化浅灰
+ * ========================================================================== */
+[data-mantine-color-scheme="dark"] .t-primary {
+  color: rgba(255, 255, 255, 0.95) !important;
+}
+
+[data-mantine-color-scheme="dark"] .t-body {
+  color: rgba(255, 255, 255, 0.65) !important;
+}
+
+[data-mantine-color-scheme="dark"] .t-helper {
+  color: rgba(255, 255, 255, 0.35) !important;
+  font-size: 0.82rem;
+}
+
+[data-mantine-color-scheme="light"] .t-primary {
+  color: rgba(0, 0, 0, 0.88) !important;
+}
+
+[data-mantine-color-scheme="light"] .t-body {
+  color: rgba(0, 0, 0, 0.55) !important;
+}
+
+[data-mantine-color-scheme="light"] .t-helper {
+  color: rgba(0, 0, 0, 0.32) !important;
+  font-size: 0.82rem;
+}
+
+/* ==========================================================================
+ *  Global 12px radius enforcement
+ * ========================================================================== */
+.mantine-Card-root {
+  border-radius: var(--tb-radius) !important;
+}
+
+.mantine-Modal-content {
+  border-radius: 16px !important;
+}
+
+.mantine-Input-input,
+.mantine-Select-input,
+.mantine-TextInput-input {
+  border-radius: var(--tb-radius) !important;
+}
+
+.mantine-Button-root {
+  border-radius: var(--tb-radius) !important;
+}
+
+/* ==========================================================================
+ *  Pagination — 暗色模式
+ * ========================================================================== */
+[data-mantine-color-scheme="dark"] .mantine-Pagination-control {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border-color: rgba(255, 255, 255, 0.06) !important;
+  color: rgba(255, 255, 255, 0.75) !important;
+  border-radius: 8px !important;
+  transition: all 60ms ease !important;
+}
+
+[data-mantine-color-scheme="dark"] .mantine-Pagination-control:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-mantine-color-scheme="dark"] .mantine-Pagination-control[data-active="true"] {
+  background: var(--mantine-color-accent-6) !important;
+  border-color: var(--mantine-color-accent-6) !important;
+  color: #fff !important;
+}
+
+/* ==========================================================================
+ *  StatusBar — 纯色状态条
+ * ========================================================================== */
+.status-bar-glass {
+  border-radius: var(--tb-radius);
+}

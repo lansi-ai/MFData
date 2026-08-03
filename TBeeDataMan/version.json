@@ -1,0 +1,13 @@
+{
+  "version": "1.1.1",
+  "buildDate": "2026-08-03",
+  "updateUrl": "https://beedata-1251427456.cos.ap-beijing.myqcloud.com/",
+  "changelog": [
+    "React + Mantine 全新界面重构",
+    "支持全局代理配置与连接测试",
+    "新增 AI 推荐数据源功能",
+    "各数据源页面新增访问源站按钮",
+    "修复更新检查路径问题",
+    "检查更新增加页面提示反馈"
+  ]
+}

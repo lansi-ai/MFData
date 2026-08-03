@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.tsbuildinfo
+*.log
+config.json
+history.json
+error-log.json
+_cos-config.json
