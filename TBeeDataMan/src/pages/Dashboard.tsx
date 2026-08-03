@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Card, SimpleGrid, Text, Group, Badge } from '@mantine/core';
+import { Card, SimpleGrid, Text, Group } from '@mantine/core';
 import { IconCheck, IconDownload, IconClock } from '@tabler/icons-react';
 import { useNavigate } from 'react-router-dom';
 import type { HistoryRecord } from '../types';
@@ -69,21 +69,6 @@ export default function Dashboard() {
           </Card>
         ))}
       </SimpleGrid>
-      {records.length > 0 && (
-        <>
-          <Text size="sm" fw={600} mb="sm">最近记录</Text>
-          <div style={{ maxHeight: 200, overflow: 'auto' }}>
-            {records.slice(0, 8).map((r) => (
-              <Group key={r.id} gap="sm" mb="xs" wrap="nowrap">
-                <Badge size="xs" color={r.status === 'success' ? 'green' : 'red'}>{r.status === 'success' ? '成功' : '失败'}</Badge>
-                <Text size="xs">{formatTime(r.time)}</Text>
-                <Text size="xs">{r.source}</Text>
-                <Text size="xs" c="dimmed">{r.count}条</Text>
-              </Group>
-            ))}
-          </div>
-        </>
-      )}
     </div>
   );
 }

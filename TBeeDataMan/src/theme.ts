@@ -31,9 +31,9 @@ export const theme = createTheme({
     ],
   },
 
-  /* ========== 字体：Segoe UI Variable（Win11 系统字体） ========== */
+  /* ========== 字体：Segoe UI Variable（Win11）+ 中文友好回退链 ========== */
   fontFamily:
-    '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif',
+    '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif',
 
   defaultRadius: 'md',
 
@@ -49,7 +49,7 @@ export const theme = createTheme({
   /* ========== 标题字体配置 ========== */
   headings: {
     fontFamily:
-      '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif',
+      '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif',
     fontWeight: '600',
     sizes: {
       h1: { fontSize: '1.75rem' },
@@ -114,13 +114,14 @@ export const theme = createTheme({
       },
     },
 
-    /* Tooltip */
+    /* Tooltip：跟随主题（亮色白底黑字 / 暗色深底白字） */
     Tooltip: {
       styles: {
         tooltip: {
           borderRadius: '8px',
-          background: 'rgba(32,32,42,0.92)',
-          border: '1px solid rgba(255,255,255,0.06)',
+          background: 'light-dark(var(--mantine-color-white), rgba(32,32,42,0.92))',
+          color: 'light-dark(var(--mantine-color-black), var(--mantine-color-white))',
+          border: '1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.06))',
         },
       },
     },

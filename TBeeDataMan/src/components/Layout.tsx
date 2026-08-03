@@ -107,11 +107,11 @@ export default function Layout({ children }: { children: ReactNode }) {
             </Badge>
             {hasProxy ? (
               <Tooltip label={`代理: ${proxy}`}>
-                <IconPlug size={14} color="var(--mantine-color-teal-6)" />
+                <IconPlug size={14} color={dark ? 'var(--mantine-color-teal-4)' : 'var(--mantine-color-teal-6)'} />
               </Tooltip>
             ) : (
               <Tooltip label="未配置代理">
-                <IconPlugOff size={14} color="var(--mantine-color-gray-5)" />
+                <IconPlugOff size={14} color={dark ? 'var(--mantine-color-gray-4)' : 'var(--mantine-color-gray-5)'} />
               </Tooltip>
             )}
           </Group>
