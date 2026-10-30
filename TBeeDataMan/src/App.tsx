@@ -8,6 +8,7 @@ import Dashboard from './pages/Dashboard';
 import DailyView from './pages/DailyView';
 import TVStats from './pages/TVStats';
 import Fundex from './pages/Fundex';
+import Achikochi from './pages/Achikochi';
 import Datasource from './pages/Datasource';
 import Settings from './pages/Settings';
 import History from './pages/History';
@@ -61,6 +62,7 @@ export default function App() {
             <Route path="/dailyview" element={<DailyView />} />
             <Route path="/tvstats" element={<TVStats />} />
             <Route path="/fundex" element={<Fundex />} />
+            <Route path="/achikochi" element={<Achikochi />} />
             <Route path="/datasource" element={<Datasource />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/history" element={<History />} />

@@ -126,13 +126,13 @@ export const theme = createTheme({
       },
     },
 
-    /* Select 下拉面板 */
+    /* Select 下拉面板：跟随明暗主题 */
     Select: {
       styles: {
         dropdown: {
           borderRadius: '12px',
-          background: '#1c1c28',
-          border: '1px solid rgba(255,255,255,0.06)',
+          background: 'light-dark(#ffffff, #1c1c28)',
+          border: '1px solid light-dark(rgba(0,0,0,0.08), rgba(255,255,255,0.06))',
         },
       },
     },

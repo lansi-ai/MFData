@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Card, Button, Group, Text, TextInput, Select, Badge, Table, Stack } from '@mantine/core';
+import { Card, Button, Group, Text, TextInput, Select, Badge, Table } from '@mantine/core';
 import { IconPlug, IconPlugOff, IconSearch, IconAutomation } from '@tabler/icons-react';
 import StatusBar from '../components/StatusBar';
 import { useAppStore } from '../store/appStore';
@@ -11,19 +11,28 @@ export default function Settings() {
   const { proxy, proxyType, saveProxy } = useAppStore();
   const [url, setUrl] = useState(proxy);
   const [type, setType] = useState(proxyType);
-  const [editing, setEditing] = useState(false);
   const [testResults, setTestResults] = useState<ProxyTestResults | null>(null);
   const [testLoading, setTestLoading] = useState(false);
   const [status, setStatus] = useState<{ type: 'info' | 'success' | 'error'; msg: string }>({ type: 'info', msg: '' });
-  const [hasProxy, setHasProxy] = useState(!!proxy);
 
-  useEffect(() => { setUrl(proxy); setType(proxyType); setHasProxy(!!proxy); }, [proxy, proxyType]);
+  // 输入框与已保存的配置保持同步（保存/停用后生效）
+  useEffect(() => { setUrl(proxy); setType(proxyType); }, [proxy, proxyType]);
+
+  // 是否已启用代理（以已保存的配置为准）
+  const hasProxy = !!proxy.trim();
 
   async function handleSave() {
-    await saveProxy(url, type);
-    setEditing(false);
-    setHasProxy(!!url);
-    setStatus({ type: 'success', msg: '代理配置已保存' });
+    const u = url.trim();
+    await saveProxy(u, type);
+    setStatus({ type: 'success', msg: u ? '代理配置已保存' : '代理已停用' });
+  }
+
+  // 停用（清空）代理配置
+  async function handleStop() {
+    await saveProxy('', 'http');
+    setUrl('');
+    setType('http');
+    setStatus({ type: 'info', msg: '代理已停用' });
   }
 
   async function handleTest() {
@@ -74,21 +83,19 @@ export default function Settings() {
           <Badge size="xs" color={hasProxy ? 'teal' : 'gray'}>{hasProxy ? '已启用' : '未启用'}</Badge>
         </Group>
         <Group wrap="wrap" mb="sm">
-          <TextInput w={320} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://host:port" disabled={!editing} size="sm" />
+          <TextInput w={320} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://host:port" size="sm" />
           <Select
             w={120}
             data={[{ value: 'http', label: 'HTTP' }, { value: 'socks5', label: 'SOCKS5' }]}
             value={type}
             onChange={(v) => setType(v || 'http')}
-            disabled={!editing}
             size="sm"
           />
         </Group>
         <Group>
-          {editing ? (
-            <Button size="sm" onClick={handleSave}>保存并应用</Button>
-          ) : (
-            <Button size="sm" variant="outline" onClick={() => setEditing(true)}>修改</Button>
+          <Button size="sm" onClick={handleSave} disabled={!hasProxy && !url.trim()}>保存</Button>
+          {hasProxy && (
+            <Button size="sm" variant="outline" color="red" onClick={handleStop}>停止</Button>
           )}
           <Button size="sm" variant="outline" leftSection={<IconSearch size={14} />} onClick={handleTest} loading={testLoading}>测试连接</Button>
           <Button size="sm" variant="outline" leftSection={<IconAutomation size={14} />} onClick={handleDetect}>自动检测</Button>

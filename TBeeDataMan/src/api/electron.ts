@@ -18,9 +18,9 @@ export async function fetchTVStats(params: { date: string }) {
   return api.tvFetch({ ...params, proxy: cfg.proxy, proxyType: cfg.proxyType });
 }
 
-export async function fetchFundex() {
+export async function fetchFundex(wcd?: string) {
   const cfg = await api.getConfig();
-  return api.fundexFetch({ proxy: cfg.proxy, proxyType: cfg.proxyType });
+  return api.fundexFetch({ wcd, proxy: cfg.proxy, proxyType: cfg.proxyType });
 }
 
 export async function fetchDatasource(apiKey: string) {
@@ -37,8 +37,8 @@ export async function exportTVStats(items: TVStatsItem[], date: string) {
   return api.tvExport({ items, date });
 }
 
-export async function exportFundex(items: FundexItem[]) {
-  return api.fundexExport({ items });
+export async function exportFundex(items: FundexItem[], week?: string) {
+  return api.fundexExport({ items, week });
 }
 
 export async function exportDatasource(items: DatasourceItem[]) {

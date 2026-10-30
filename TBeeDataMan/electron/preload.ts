@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   tvExport: (params: any) => ipcRenderer.invoke('api:tv:export', params),
   fundexFetch: (params: any) => ipcRenderer.invoke('api:fundex:fetch', params),
   fundexExport: (params: any) => ipcRenderer.invoke('api:fundex:export', params),
+  achikochiFetch: (params: any) => ipcRenderer.invoke('api:achikochi:fetch', params),
+  achikochiExport: (params: any) => ipcRenderer.invoke('api:achikochi:export', params),
   datasourceFetch: (params: any) => ipcRenderer.invoke('api:datasource:fetch', params),
   datasourceExport: (params: any) => ipcRenderer.invoke('api:datasource:export', params),
   openExternal: (url: string) => ipcRenderer.invoke('api:open-external', url),

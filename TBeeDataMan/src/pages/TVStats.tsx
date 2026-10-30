@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button, Group, Text, TextInput } from '@mantine/core';
 import { IconSearch, IconDownload, IconTrash, IconExternalLink } from '@tabler/icons-react';
 import DataTable, { Column } from '../components/DataTable';
@@ -6,6 +6,9 @@ import PaginationBar from '../components/PaginationBar';
 import StatusBar from '../components/StatusBar';
 import EmptyState from '../components/EmptyState';
 import DataSummary from '../components/DataSummary';
+import ProxyReminder from '../components/ProxyReminder';
+import { useAppStore } from '../store/appStore';
+import { useNavigate } from 'react-router-dom';
 import type { TVStatsItem } from '../types';
 
 declare global { interface Window { electronAPI: any; } }
@@ -15,18 +18,31 @@ function getYesterdayStr() {
   return d.toISOString().slice(0, 10);
 }
 
+const CACHE_KEY = 'tvstats';
+
 export default function TVStats() {
+  const setPageCache = useAppStore((s) => s.setPageCache);
+  const proxy = useAppStore((s) => s.proxy);
+  const navigate = useNavigate();
+  const [showProxyReminder, setShowProxyReminder] = useState(false);
   const [date, setDate] = useState(getYesterdayStr());
-  const [items, setItems] = useState<TVStatsItem[]>([]);
+  const [items, setItems] = useState<TVStatsItem[]>(() => useAppStore.getState().pageCache[CACHE_KEY]?.items ?? []);
   const [loading, setLoading] = useState(false);
-  const [status, setStatus] = useState<{ type: 'info' | 'success' | 'error'; msg: string }>({ type: 'info', msg: '' });
+  const [status, setStatus] = useState<{ type: 'info' | 'success' | 'error'; msg: string }>(() => useAppStore.getState().pageCache[CACHE_KEY]?.status ?? { type: 'info', msg: '' });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  // 数据写入缓存，切换页面后保留
+  useEffect(() => {
+    setPageCache(CACHE_KEY, { items, status });
+  }, [items, status, setPageCache]);
+
   async function startFetch() {
     if (!date) return;
+    // 未配置代理时提醒用户先配置
+    if (!proxy.trim()) { setShowProxyReminder(true); return; }
     setLoading(true);
-    setStatus({ type: 'info', msg: '正在抓取 TV Stats 数据...' });
+    setStatus({ type: 'info', msg: '正在抓取欧美数据...' });
     setItems([]); setPage(1);
     try {
       const result = await window.electronAPI.tvFetch({ date });
@@ -66,7 +82,7 @@ export default function TVStats() {
     <div>
       {/* ========== Page Title — 三层文字对比度：标题纯白高亮 ========== */}
       <Text size="xl" fw={600} mb="xl" className="t-primary">
-        TV Stats 排行
+        欧美 排行
       </Text>
 
       {/* ========== Action Bar — 玻璃操作栏：宽松间距 ========== */}
@@ -110,7 +126,7 @@ export default function TVStats() {
       {/* ========== Data Table Card — 数据卡片玻璃 ========== */}
       {items.length > 0 ? (
         <div className="data-card" style={{ padding: '20px 24px' }}>
-          <DataSummary count={items.length} labels={[{ label: '日期', value: date }]} />
+          <DataSummary count={items.length} labels={[{ label: '数据源', value: 'TV Stats' }, { label: '日期', value: date }]} />
 
           {/* 导出按钮：宽松间距 */}
           <Button
@@ -137,9 +153,14 @@ export default function TVStats() {
       ) : (
         <EmptyState
           title="暂无数据"
-          description="选择日期后点击「抓取数据」按钮开始获取 TV Stats 排行"
+          description="选择日期后点击「抓取数据」按钮开始获取欧美排行"
         />
       )}
+      <ProxyReminder
+        opened={showProxyReminder}
+        onClose={() => setShowProxyReminder(false)}
+        onGoConfig={() => { setShowProxyReminder(false); navigate('/settings'); }}
+      />
     </div>
   );
 }

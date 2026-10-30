@@ -1,14 +1,15 @@
 import { NavLink, Stack, Text, Box, rem } from '@mantine/core';
 import {
-  IconHome, IconChartBar, IconDeviceTv, IconFlag,
+  IconHome, IconChartBar, IconDeviceTv, IconFlag, IconBroadcast,
   IconRobot, IconSettings, IconClipboard, IconAlertTriangle,
 } from '@tabler/icons-react';
 
 const items = [
   { path: '/',          label: '首页',           icon: IconHome },
-  { path: '/dailyview', label: 'DailyView 周榜',  icon: IconChartBar },
-  { path: '/tvstats',   label: 'TV Stats 排行',   icon: IconDeviceTv },
-  { path: '/fundex',    label: 'Fundex 排行',      icon: IconFlag },
+  { path: '/dailyview', label: '台湾',        icon: IconChartBar },
+  { path: '/tvstats',   label: '欧美',        icon: IconDeviceTv },
+  { path: '/fundex',    label: '韩国',        icon: IconFlag },
+  { path: '/achikochi', label: '日本',        icon: IconBroadcast },
   { path: '/datasource',label: '推荐数据源',       icon: IconRobot },
   { path: '/settings',  label: '全局设置',         icon: IconSettings },
   { path: '/history',   label: '抓取记录',         icon: IconClipboard },

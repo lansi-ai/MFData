@@ -26,6 +26,14 @@ export interface FundexItem {
   buzzWorthiness: string;
 }
 
+export interface AchikochiItem {
+  rank: number;
+  title: string;
+  points: string;
+  actors: string;
+  latestEpisode: string;
+}
+
 export interface DatasourceItem {
   category: string;
   subcategory: string;

@@ -1,6 +1,6 @@
 {
   "name": "beedata",
-  "version": "1.1.2",
+  "version": "1.2.3",
   "description": "蜜蜂数据管理工具",
   "main": "dist-electron/main.js",
   "scripts": {

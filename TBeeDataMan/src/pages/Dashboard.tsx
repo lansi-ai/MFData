@@ -27,9 +27,10 @@ export default function Dashboard() {
   }
 
   const sources = [
-    { label: 'DailyView 周榜', desc: '台湾网络声量排行', icon: IconCheck, path: '/dailyview' },
-    { label: 'TV Stats 排行', desc: '全球电视剧热度', icon: IconDownload, path: '/tvstats' },
-    { label: 'Fundex 排行', desc: '韩国内容话题度', icon: IconClock, path: '/fundex' },
+    { label: '台湾', desc: '台湾网络声量排行', icon: IconCheck, path: '/dailyview' },
+    { label: '欧美', desc: '欧美电视剧热度', icon: IconDownload, path: '/tvstats' },
+    { label: '韩国', desc: '韩国内容话题度', icon: IconClock, path: '/fundex' },
+    { label: '日本', desc: '日本电视剧点数', icon: IconClock, path: '/achikochi' },
     { label: 'AI 推荐数据源', desc: 'DeepSeek 智能推荐', icon: IconDownload, path: '/datasource' },
   ];
 

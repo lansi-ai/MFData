@@ -13,6 +13,7 @@ interface Props {
   data: any[];
   striped?: boolean;
   highlightOnHover?: boolean;
+  maxHeight?: number | string;
 }
 
 function getRankBadge(rank: number) {
@@ -22,9 +23,9 @@ function getRankBadge(rank: number) {
   return <Badge size="sm" color="gray" variant="light">{rank}</Badge>;
 }
 
-export default function DataTable({ columns, data, striped = true, highlightOnHover = true }: Props) {
+export default function DataTable({ columns, data, striped = true, highlightOnHover = true, maxHeight }: Props) {
   return (
-    <ScrollArea>
+    <ScrollArea style={maxHeight ? { height: maxHeight } : undefined}>
       <Table striped={striped} highlightOnHover={highlightOnHover} withTableBorder>
         <Table.Thead>
           <Table.Tr>

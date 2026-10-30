@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState, useCallback, useRef } from 'react';
-import { AppShell, ActionIcon, Group, Text, Badge, Tooltip, Box, Notification } from '@mantine/core';
+import { AppShell, ActionIcon, Group, Text, Badge, Tooltip, Box, Notification, Stack } from '@mantine/core';
 import {
   IconSun, IconMoon, IconPlug, IconPlugOff,
   IconMinus, IconCrop, IconSquare, IconX,
@@ -10,7 +10,7 @@ import Sidebar from './Sidebar';
 import UpdateModal from './UpdateModal';
 
 export default function Layout({ children }: { children: ReactNode }) {
-  const { colorScheme, proxy, version, loadConfig } = useAppStore();
+  const { colorScheme, proxy, version, changelog, loadConfig } = useAppStore();
   const dark = colorScheme === 'dark';
   const [hasProxy, setHasProxy] = useState(false);
   const [showUpdate, setShowUpdate] = useState(false);
@@ -46,10 +46,11 @@ export default function Layout({ children }: { children: ReactNode }) {
   useEffect(() => { setHasProxy(!!proxy); }, [proxy]);
 
   async function loadVersion() {
-    try { const v = await window.electronAPI.getVersion(); useAppStore.setState({ version: v.version }); } catch {}
+    try { const v = await window.electronAPI.getVersion(); useAppStore.setState({ version: v.version, changelog: v.changelog || [] }); } catch {}
   }
 
   function setupUpdateListeners() {
+    if (!window.electronAPI) return;
     window.electronAPI.onUpdateAvailable((info: any) => { setShowUpdate(true); useAppStore.setState({ updateInfo: info }); });
     window.electronAPI.onUpdateStatus((data: any) => {
       if (data.event === 'checking') {
@@ -70,6 +71,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   }
 
   function setupWindowListeners() {
+    if (!window.electronAPI) return;
     window.electronAPI.onWindowMaximizeChange((isMax: boolean) => { setIsMaximized(isMax); });
   }
 
@@ -102,9 +104,25 @@ export default function Layout({ children }: { children: ReactNode }) {
             <Text fw={600} size="sm" className="t-primary" style={{ letterSpacing: '-0.01em' }}>
               蜜蜂数据
             </Text>
-            <Badge size="xs" variant="light" color="accent" radius="sm" style={{ fontWeight: 500 }}>
-              v{version}
-            </Badge>
+            <Tooltip
+              label={
+                changelog.length > 0 ? (
+                  <Stack gap={2}>
+                    {changelog.map((item, i) => (
+                      <Text size="xs" key={i}>{i + 1}、{item}</Text>
+                    ))}
+                  </Stack>
+                ) : '暂无更新记录'
+              }
+              withArrow
+              maw={360}
+              position="bottom-start"
+              transitionProps={{ transition: 'fade', duration: 120 }}
+            >
+              <Badge size="xs" variant="light" color="accent" radius="sm" style={{ fontWeight: 500, cursor: 'help' }}>
+                v{version}
+              </Badge>
+            </Tooltip>
             {hasProxy ? (
               <Tooltip label={`代理: ${proxy}`}>
                 <IconPlug size={14} color={dark ? 'var(--mantine-color-teal-4)' : 'var(--mantine-color-teal-6)'} />
@@ -159,6 +177,8 @@ export default function Layout({ children }: { children: ReactNode }) {
         <AppShell.Main
           style={{
             background: dark ? '#1a1a24' : '#f5f5fa',
+            height: '100dvh',
+            overflow: 'hidden',
           }}
         >
           {/* 宽松留白：上下左右统一 28px */}

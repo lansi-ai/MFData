@@ -259,16 +259,16 @@ async function exportTVStatsToExcel(items: any[], date: string) {
 }
 
 // ========== Fundex ==========
-async function fetchFundexData(proxyUrl: string, proxyType: string) {
-  const now = new Date();
-  const yearStart = new Date(now.getFullYear(), 0, 1);
-  const dayOfYear = Math.floor((now.getTime() - yearStart.getTime()) / 86400000);
-  const weekNum = Math.floor((dayOfYear + ((yearStart.getDay() + 6) % 7)) / 7);
-  const wcdCandidates = [
-    `${now.getFullYear()}${String(weekNum).padStart(2, '0')}`,
-    `${now.getFullYear()}${String(weekNum - 1).padStart(2, '0')}`,
-  ];
-  const params = { wcd: wcdCandidates[0], wtype: 'week', perPage: 10, pageoff: 0, is_ott: 'ott', cat_id: 'cat001', order: 'oqpoint', table: 'tvr_week_rank_nor_ott' };
+// 周编号与源站一致：每年 1-52 周；源站数据最早 2023-W39
+function getFundexWeekCode(d = new Date()) {
+  const yearStart = new Date(d.getFullYear(), 0, 1);
+  const dayOfYear = Math.floor((d.getTime() - yearStart.getTime()) / 86400000);
+  const weekNum = Math.min(52, Math.max(1, Math.floor((dayOfYear + ((yearStart.getDay() + 6) % 7)) / 7)));
+  return `${d.getFullYear()}${String(weekNum).padStart(2, '0')}`;
+}
+
+async function fetchFundexWeek(proxyUrl: string, proxyType: string, wcd: string) {
+  const params = { wcd, wtype: 'week', perPage: 100, pageoff: 0, is_ott: 'ott', cat_id: 'cat001', order: 'oqpoint', table: 'tvr_week_rank_nor_ott' };
   const url = 'https://www.fundex.co.kr/select/nowplay.getOqlistNew.do';
   const agent = getProxyAgent(proxyUrl, proxyType);
   const opts: any = {
@@ -281,13 +281,19 @@ async function fetchFundexData(proxyUrl: string, proxyType: string) {
     },
   };
   if (agent) { opts.httpsAgent = agent; opts.proxy = false; }
-  for (const wcd of wcdCandidates) {
-    params.wcd = wcd;
-    const qs = new URLSearchParams(); qs.append('param', JSON.stringify(params));
-    const res = await axios.post(url, qs.toString(), opts);
-    if (Array.isArray(res.data) && res.data.length > 0) return res.data;
+  const qs = new URLSearchParams(); qs.append('param', JSON.stringify(params));
+  const res = await axios.post(url, qs.toString(), opts);
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+async function fetchFundexData(proxyUrl: string, proxyType: string, wcd?: string) {
+  if (wcd) return { data: await fetchFundexWeek(proxyUrl, proxyType, wcd), week: wcd };
+  const candidates = [getFundexWeekCode(), getFundexWeekCode(new Date(Date.now() - 7 * 86400000))];
+  for (const code of candidates) {
+    const data = await fetchFundexWeek(proxyUrl, proxyType, code);
+    if (data.length > 0) return { data, week: code };
   }
-  return [];
+  return { data: [], week: candidates[0] };
 }
 
 function parseFundexData(data: any[]) {
@@ -314,7 +320,7 @@ function formatFundexDate(d: any) {
   if (s.length === 10 && s.includes('-')) return s; return s;
 }
 
-async function exportFundexToExcel(items: any[]) {
+async function exportFundexToExcel(items: any[], week?: string) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('数据');
   sheet.columns = [
@@ -331,7 +337,83 @@ async function exportFundexToExcel(items: any[]) {
   });
   const now = new Date();
   const ds = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
-  const filename = `fundex_${ds}.xlsx`;
+  const weekPart = week && week.length === 6 ? `${week.slice(0, 4)}W${week.slice(4)}_` : '';
+  const filename = `fundex_${weekPart}${ds}.xlsx`;
+  const filepath = path.join(__dirname, '..', filename);
+  await workbook.xlsx.writeFile(filepath);
+  return { filepath, filename };
+}
+
+// ========== Achikochi (TVer Japan) ==========
+const ACHIKOCHI_URL = 'https://achikochi-data.com/tver_weekly_ranking_view_count_point_ranking_drama/';
+
+async function fetchAchikochiHtml(proxyUrl: string, proxyType: string) {
+  const agent = getProxyAgent(proxyUrl, proxyType);
+  const opts: any = {
+    timeout: 30000,
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+      'Accept-Language': 'ja,en;q=0.9',
+    },
+  };
+  if (agent) { opts.httpsAgent = agent; opts.proxy = false; }
+  const res = await axios.get(ACHIKOCHI_URL, opts);
+  return res.data;
+}
+
+function parseAchikochiHtml(html: string) {
+  const items: any[] = [];
+  try {
+    const $ = cheerio.load(html);
+    // 仅解析第一个排行表格（ranking-table-0）
+    const table = $('#ranking-table-0').first();
+    if (table.length === 0) return items;
+    table.find('tbody tr').each((_i, el) => {
+      const tds = $(el).find('td');
+      if (tds.length < 3) return;
+      const rankText = $(tds.eq(0)).text().trim();
+      const rankMatch = rankText.match(/(\d+)\s*位/);
+      const rank = rankMatch ? parseInt(rankMatch[1], 10) : 0;
+      if (rank < 1) return;
+      const td2 = tds.eq(1);
+      const title = td2.find('h4').first().text().trim();
+      if (!title) return;
+      let actors = '-';
+      let latestEpisode = '-';
+      td2.find('div').each((_d, d) => {
+        const t = $(d).text().replace(/\s+/g, ' ').trim();
+        if (t.includes('最新回出演者')) {
+          actors = t.replace(/最新回出演者\s*[:：]\s*/, '').trim() || '-';
+          if (actors.length > 80) actors = actors.slice(0, 80) + '…';
+        } else if (t.includes('最新回')) {
+          latestEpisode = t.replace(/最新回\s*[:：]\s*/, '').trim() || '-';
+          if (latestEpisode.length > 100) latestEpisode = latestEpisode.slice(0, 100) + '…';
+        }
+      });
+      const points = $(tds.eq(2)).text().replace(/[,\s]/g, '').trim() || '-';
+      items.push({ rank, title, points, actors, latestEpisode });
+    });
+  } catch (e) { addErrorLog('main:parseAchikochiHtml', (e as Error).message, (e as Error).stack); }
+  return items;
+}
+
+async function exportAchikochiToExcel(items: any[]) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('数据');
+  sheet.columns = [
+    { header: '排名', key: 'rank', width: 6 }, { header: '节目名', key: 'title', width: 30 },
+    { header: '点数', key: 'points', width: 10 }, { header: '最新回出演者', key: 'actors', width: 40 },
+    { header: '最新回', key: 'latestEpisode', width: 50 },
+  ];
+  items.forEach((item, idx) => {
+    const row = sheet.addRow(item);
+    row.getCell(1).alignment = { horizontal: 'center' };
+    row.getCell(3).alignment = { horizontal: 'center' };
+    if (idx % 2 === 0) row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+  });
+  const now = new Date();
+  const ds = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
+  const filename = `achikochi_${ds}.xlsx`;
   const filepath = path.join(__dirname, '..', filename);
   await workbook.xlsx.writeFile(filepath);
   return { filepath, filename };
@@ -407,7 +489,8 @@ function setupIPC() {
 
   ipcMain.handle('api:config:save', (_event, data) => {
     const cfg = loadConfig();
-    cfg.proxy = data.proxy || ''; cfg.proxyType = data.proxyType || 'http';
+    if (data.proxy !== undefined) cfg.proxy = data.proxy;
+    if (data.proxyType !== undefined) cfg.proxyType = data.proxyType;
     if (data.deepseekApiKey !== undefined) cfg.deepseekApiKey = data.deepseekApiKey;
     if (data.theme !== undefined) cfg.theme = data.theme;
     saveConfig(cfg);
@@ -467,8 +550,16 @@ function setupIPC() {
 
   ipcMain.handle('api:history', () => loadHistory());
   ipcMain.handle('api:version', () => {
-    try { const pkg = require(path.join(__dirname, '..', 'package.json')); return { version: pkg.version || '1.0.0' }; }
-    catch { return { version: '1.0.0' }; }
+    try {
+      const pkg = require(path.join(__dirname, '..', 'package.json'));
+      let changelog: string[] = [];
+      try {
+        const v = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'version.json'), 'utf-8'));
+        changelog = Array.isArray(v.changelog) ? v.changelog : [];
+      } catch {}
+      return { version: pkg.version || '1.0.0', changelog };
+    }
+    catch { return { version: '1.0.0', changelog: [] }; }
   });
 
   ipcMain.handle('api:check-update', async () => {
@@ -491,7 +582,7 @@ function setupIPC() {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('fetch:progress', { page, count: items.length, runningTotal: allItems.length, items });
       if (page > 1) await new Promise(r => setTimeout(r, 500));
     }
-    addHistoryRecord({ type: 'fetch', source: 'DailyView', topicId, range, count: allItems.length, status: 'success' });
+    addHistoryRecord({ type: 'fetch', source: '台湾', topicId, range, count: allItems.length, status: 'success' });
     return { success: true, count: allItems.length, items: allItems };
   });
 
@@ -500,33 +591,50 @@ function setupIPC() {
     const cfg = loadConfig(); const pUrl = proxy || cfg.proxy || ''; const pType = proxyType || cfg.proxyType || 'http';
     try {
       const html = await fetchTVStatsHtml(date, pUrl, pType); const items = parseTVStatsHtml(html);
-      addHistoryRecord({ type: 'fetch', source: 'TV Stats', date, count: items.length, status: 'success' });
+      addHistoryRecord({ type: 'fetch', source: '欧美', date, count: items.length, status: 'success' });
       return { success: true, count: items.length, items };
     } catch (err: any) {
-      addHistoryRecord({ type: 'fetch', source: 'TV Stats', date, count: 0, status: 'failed', error: err.message });
+      addHistoryRecord({ type: 'fetch', source: '欧美', date, count: 0, status: 'failed', error: err.message });
       return { success: false, error: err.message };
     }
   });
 
   ipcMain.handle('api:tv:export', async (_event, params) => {
-    try { const result = await exportTVStatsToExcel(params.items || [], params.date || ''); addHistoryRecord({ type: 'export', source: 'TV Stats', date: params.date, count: (params.items || []).length, status: 'success', filename: result.filename }); return { success: true, ...result }; }
-    catch (err: any) { addHistoryRecord({ type: 'export', source: 'TV Stats', status: 'failed', error: err.message }); return { success: false, error: err.message }; }
+    try { const result = await exportTVStatsToExcel(params.items || [], params.date || ''); addHistoryRecord({ type: 'export', source: '欧美', date: params.date, count: (params.items || []).length, status: 'success', filename: result.filename }); return { success: true, ...result }; }
+    catch (err: any) { addHistoryRecord({ type: 'export', source: '欧美', status: 'failed', error: err.message }); return { success: false, error: err.message }; }
   });
 
   ipcMain.handle('api:export', async (_event, params) => {
-    try { const result = await exportToExcel(params.items || [], params.topicId || '47', params.range || '7'); addHistoryRecord({ type: 'export', source: 'DailyView', topicId: params.topicId || '47', range: params.range || '7', count: (params.items || []).length, status: 'success', filename: result.filename }); return { success: true, ...result }; }
-    catch (err: any) { addHistoryRecord({ type: 'export', source: 'DailyView', status: 'failed', error: err.message }); return { success: false, error: err.message }; }
+    try { const result = await exportToExcel(params.items || [], params.topicId || '47', params.range || '7'); addHistoryRecord({ type: 'export', source: '台湾', topicId: params.topicId || '47', range: params.range || '7', count: (params.items || []).length, status: 'success', filename: result.filename }); return { success: true, ...result }; }
+    catch (err: any) { addHistoryRecord({ type: 'export', source: '台湾', status: 'failed', error: err.message }); return { success: false, error: err.message }; }
   });
 
   ipcMain.handle('api:fundex:fetch', async (_event, params) => {
     const { proxy, proxyType } = params; const cfg = loadConfig(); const pUrl = proxy || cfg.proxy || ''; const pType = proxyType || cfg.proxyType || 'http';
-    try { const data = await fetchFundexData(pUrl, pType); const items = parseFundexData(data); addHistoryRecord({ type: 'fetch', source: 'Fundex', count: items.length, status: 'success' }); return { success: true, count: items.length, items }; }
-    catch (err: any) { addHistoryRecord({ type: 'fetch', source: 'Fundex', count: 0, status: 'failed', error: err.message }); return { success: false, error: err.message }; }
+    try { const { data, week } = await fetchFundexData(pUrl, pType, params.wcd); const items = parseFundexData(data); addHistoryRecord({ type: 'fetch', source: '韩国', count: items.length, status: 'success', date: week }); return { success: true, count: items.length, items, week }; }
+    catch (err: any) { addHistoryRecord({ type: 'fetch', source: '韩国', count: 0, status: 'failed', error: err.message }); return { success: false, error: err.message }; }
   });
 
   ipcMain.handle('api:fundex:export', async (_event, params) => {
-    try { const result = await exportFundexToExcel(params.items || []); addHistoryRecord({ type: 'export', source: 'Fundex', count: (params.items || []).length, status: 'success', filename: result.filename }); return { success: true, ...result }; }
-    catch (err: any) { addHistoryRecord({ type: 'export', source: 'Fundex', status: 'failed', error: err.message }); return { success: false, error: err.message }; }
+    try { const result = await exportFundexToExcel(params.items || [], params.week); addHistoryRecord({ type: 'export', source: '韩国', count: (params.items || []).length, status: 'success', filename: result.filename, date: params.week }); return { success: true, ...result }; }
+    catch (err: any) { addHistoryRecord({ type: 'export', source: '韩国', status: 'failed', error: err.message }); return { success: false, error: err.message }; }
+  });
+
+  ipcMain.handle('api:achikochi:fetch', async (_event, params) => {
+    const { proxy, proxyType } = params; const cfg = loadConfig(); const pUrl = proxy || cfg.proxy || ''; const pType = proxyType || cfg.proxyType || 'http';
+    try {
+      const html = await fetchAchikochiHtml(pUrl, pType); const items = parseAchikochiHtml(html);
+      addHistoryRecord({ type: 'fetch', source: '日本', count: items.length, status: 'success' });
+      return { success: true, count: items.length, items };
+    } catch (err: any) {
+      addHistoryRecord({ type: 'fetch', source: '日本', count: 0, status: 'failed', error: err.message });
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('api:achikochi:export', async (_event, params) => {
+    try { const result = await exportAchikochiToExcel(params.items || []); addHistoryRecord({ type: 'export', source: '日本', count: (params.items || []).length, status: 'success', filename: result.filename }); return { success: true, ...result }; }
+    catch (err: any) { addHistoryRecord({ type: 'export', source: '日本', status: 'failed', error: err.message }); return { success: false, error: err.message }; }
   });
 
   ipcMain.handle('api:datasource:fetch', async (_event, params) => {

@@ -6,19 +6,33 @@ import PaginationBar from '../components/PaginationBar';
 import StatusBar from '../components/StatusBar';
 import EmptyState from '../components/EmptyState';
 import DataSummary from '../components/DataSummary';
+import ProxyReminder from '../components/ProxyReminder';
+import { useAppStore } from '../store/appStore';
+import { useNavigate } from 'react-router-dom';
 import type { DailyViewItem } from '../types';
 
 declare global { interface Window { electronAPI: any; } }
 
+const CACHE_KEY = 'dailyview';
+
 export default function DailyView() {
+  const setPageCache = useAppStore((s) => s.setPageCache);
+  const proxy = useAppStore((s) => s.proxy);
+  const navigate = useNavigate();
+  const [showProxyReminder, setShowProxyReminder] = useState(false);
   const [topics, setTopics] = useState<{ value: string; label: string }[]>([]);
   const [topicId, setTopicId] = useState('47');
   const [range, setRange] = useState('7');
-  const [items, setItems] = useState<DailyViewItem[]>([]);
+  const [items, setItems] = useState<DailyViewItem[]>(() => useAppStore.getState().pageCache[CACHE_KEY]?.items ?? []);
   const [loading, setLoading] = useState(false);
-  const [status, setStatus] = useState<{ type: 'info' | 'success' | 'error'; msg: string }>({ type: 'info', msg: '' });
+  const [status, setStatus] = useState<{ type: 'info' | 'success' | 'error'; msg: string }>(() => useAppStore.getState().pageCache[CACHE_KEY]?.status ?? { type: 'info', msg: '' });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+
+  // 数据写入缓存，切换页面后保留
+  useEffect(() => {
+    setPageCache(CACHE_KEY, { items, status });
+  }, [items, status, setPageCache]);
 
   useEffect(() => { loadTopics(); }, []);
 
@@ -30,8 +44,10 @@ export default function DailyView() {
   }
 
   async function startFetch() {
+    // 未配置代理时提醒用户先配置
+    if (!proxy.trim()) { setShowProxyReminder(true); return; }
     setLoading(true);
-    setStatus({ type: 'info', msg: '正在抓取 DailyView 数据...' });
+    setStatus({ type: 'info', msg: '正在抓取台湾数据...' });
     setItems([]);
     setPage(1);
     try {
@@ -77,7 +93,7 @@ export default function DailyView() {
 
   return (
     <div>
-      <Text size="xl" fw={700} mb="lg">DailyView 周榜</Text>
+      <Text size="xl" fw={700} mb="lg">台湾 周榜</Text>
       <Group mb="md" wrap="wrap">
         <Select data={topics} value={topicId} onChange={(v) => setTopicId(v || '47')} placeholder="选择话题" w={200} searchable />
         <Select data={[{ value: '7', label: '本周' }, { value: '30', label: '本月' }, { value: '1', label: '今日' }]} value={range} onChange={(v) => setRange(v || '7')} w={100} />
@@ -88,7 +104,7 @@ export default function DailyView() {
       <StatusBar type={status.type} message={status.msg} />
       {items.length > 0 ? (
         <Card withBorder p="md">
-          <DataSummary count={items.length} labels={[{ label: '话题', value: topics.find(t => t.value === topicId)?.label || topicId }]} />
+          <DataSummary count={items.length} labels={[{ label: '数据源', value: 'DailyView' }, { label: '话题', value: topics.find(t => t.value === topicId)?.label || topicId }]} />
           <Group mb="md">
             <Button size="xs" leftSection={<IconDownload size={14} />} onClick={exportData}>导出 Excel</Button>
             <Button size="xs" variant="outline" leftSection={<IconPrinter size={14} />} onClick={() => window.print()}>打印预览</Button>
@@ -99,6 +115,11 @@ export default function DailyView() {
       ) : (
         <EmptyState />
       )}
+      <ProxyReminder
+        opened={showProxyReminder}
+        onClose={() => setShowProxyReminder(false)}
+        onGoConfig={() => { setShowProxyReminder(false); navigate('/settings'); }}
+      />
     </div>
   );
 }
