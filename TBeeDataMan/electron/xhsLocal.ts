@@ -269,7 +269,17 @@ function history(payload: Record<string, unknown>): unknown {
   const rows = xhsAll<Row>(
     'select id, snapshot from collection_runs order by started_at desc limit ? offset ?', [limit, offset],
   );
-  return { total, items: rows.map((row) => ({ id: row.id, ...json(row.snapshot) })) };
+  const items = rows.map((row) => {
+    const snapshot = json(row.snapshot, {});
+    const ingested = Number(xhsGet<Row>(
+      "select count(*) n from collection_candidates where run_id = ? and verdict = 'kept'", [row.id],
+    )?.n || 0);
+    const excluded = Number(xhsGet<Row>(
+      "select count(*) n from collection_candidates where run_id = ? and verdict = 'noise'", [row.id],
+    )?.n || 0) + (snapshot.warnings || []).length;
+    return { id: row.id, ...snapshot, ingested, excluded };
+  });
+  return { total, items };
 }
 
 function run(payload: Record<string, unknown>): unknown {
@@ -405,8 +415,8 @@ async function runCollect(
   const rawLimit = Math.max(options.limit * 3, 60);
   const errors: string[] = snapshot.errors as string[] || [];
   const warnings: Row[] = snapshot.warnings as Row[] || [];
-  const skip = (kind: string, noteId: string, title: string, reason: string): void => {
-    const entry: Row = { kind, note_id: noteId, title, reason, at: beijingIso() };
+  const skip = (kind: string, noteId: string, title: string, reason: string, url = ''): void => {
+    const entry: Row = { kind, note_id: noteId, title, reason, url, at: beijingIso() };
     warnings.push(entry);
     console.log('[xhs]', `${title || noteId}：${reason}`);
   };
@@ -457,13 +467,13 @@ async function runCollect(
       for (const post of result.posts) {
         if (termCount >= options.limit) break;
         if (!relevant(post)) {
-          skip('relevance', post.note_id, post.title, '未命中关键词或命中排除词');
+          skip('relevance', post.note_id, post.title, '未命中关键词或命中排除词', post.url);
           continue;
         }
         const published = toStamp(post.extra.publish_time_end || post.publish_at);
         if (Number.isFinite(published) && (published < termSince.getTime() || published > termUntil.getTime())) {
           skip('time', post.note_id, post.title,
-            `发布时间 ${beijingIso(published).slice(0, 16).replace('T', ' ')}，不在 ${termSinceIso.slice(0, 16).replace('T', ' ')} ~ ${beijingIso(termUntil).slice(0, 16).replace('T', ' ')} 范围内`);
+            `发布时间 ${beijingIso(published).slice(0, 16).replace('T', ' ')}，不在 ${termSinceIso.slice(0, 16).replace('T', ' ')} ~ ${beijingIso(termUntil).slice(0, 16).replace('T', ' ')} 范围内`, post.url);
           continue;
         }
         const payload = {

@@ -63,7 +63,7 @@ export interface XhsCoverage {
 export interface XhsRun {
   id: string; state: string; range: string; phase?: string; target?: string;
   since?: string; until?: string; started_at: string; finished_at?: string; total?: number; collected?: number;
-  new_candidates?: number; pending?: number; coverage?: XhsCoverage[]; retry_of?: string;
+  new_candidates?: number; ingested?: number; excluded?: number; pending?: number; coverage?: XhsCoverage[]; retry_of?: string;
   errors?: string[]; warnings?: string[];
 }
 export interface XhsDashboardData {

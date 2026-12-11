@@ -12,7 +12,7 @@ function RunBadge({ run }: { run: XhsRun }) {
   return <Badge variant="light" color={runColor[run.state]}>{status || run.state}</Badge>;
 }
 
-type LogEntry = { kind: 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; reason: string; at?: string };
+type LogEntry = { kind: 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string };
 
 function normalizeLogs(run?: XhsRun): LogEntry[] {
   const raw: any[] = [
@@ -27,6 +27,7 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
         return {
           kind: reason.includes('超出范围') ? 'time' : reason.includes('关键词') || reason.includes('排除词') ? 'relevance' : 'other',
           note_id: match[1], title: match[2], reason,
+          url: `https://www.xiaohongshu.com/explore/${match[1]}`,
         };
       }
       return { kind: 'other', title: '', reason: item };
@@ -35,7 +36,12 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
     const kind = item.kind === 'time' || reason.includes('超出范围') ? 'time'
       : item.kind === 'relevance' || reason.includes('关键词') || reason.includes('排除词') ? 'relevance'
         : item.kind === 'error' ? 'error' : 'other';
-    return { kind: kind as LogEntry['kind'], title: String(item.title || ''), note_id: item.note_id, reason, at: item.at };
+    const noteId = String(item.note_id || '');
+    return {
+      kind: kind as LogEntry['kind'], title: String(item.title || ''), note_id: noteId,
+      url: String(item.url || (noteId ? `https://www.xiaohongshu.com/explore/${noteId}` : '')),
+      reason, at: item.at,
+    };
   });
 }
 
@@ -73,9 +79,13 @@ function CollectionLogs({ run }: { run: XhsRun }) {
           <Table.Tbody>
             {group.items.map((entry, index) => <Table.Tr key={`${entry.note_id || index}-${index}`}>
               <Table.Td>
-                <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
-                  {entry.note_id ? entry.note_id.slice(0, 6) : '—'}
-                </Text>
+                {entry.note_id && entry.url
+                  ? <Button variant="subtle" size="compact-xs" p={0} style={{ whiteSpace: 'nowrap' }}
+                      title={`打开原帖：${entry.title || entry.note_id}`}
+                      onClick={() => window.electronAPI.xhsOpenNote(entry.url!)}>
+                      {entry.note_id.slice(0, 6)}
+                    </Button>
+                  : <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>—</Text>}
               </Table.Td>
               <Table.Td>
                 <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
@@ -111,6 +121,8 @@ function RunDetail({ runId }: { runId: string }) {
     { label: '关键词已覆盖', value: items.length ? `${covered} / ${items.length}` : '—' },
     { label: '新候选', value: candidateCount(run) },
     { label: '本轮待复核', value: run?.pending ?? '—' },
+    { label: '入库', value: run?.ingested ?? '—' },
+    { label: '排除', value: run?.excluded ?? '—' },
   ];
   async function retry() {
     setRetrying(true); setFailure('');
@@ -190,7 +202,9 @@ function HistoryList() {
       <Group justify="space-between" mb="sm"><Title order={2} size="h5">采集记录</Title><Text size="sm" c="dimmed">{data.total} 轮</Text></Group>
       {data.items.map((run) => <Group key={run.id} justify="space-between" py="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
         <div><Group gap="xs"><Text fw={650}>{run.range || '采集任务'} · {xhsTime(run.started_at)}</Text><RunBadge run={run} /></Group>
-          <Text size="xs" c="dimmed">{xhsTime(run.since)} 至 {xhsTime(run.until)} · 新候选 {candidateCount(run)} 条</Text></div>
+          <Text size="xs" c="dimmed">
+            {xhsTime(run.since)} 至 {xhsTime(run.until)} · 新候选 {candidateCount(run)} 条 · 入库 {run.ingested ?? 0} 条 · 排除 {run.excluded ?? 0} 条
+          </Text></div>
         <Button variant="subtle" size="xs" onClick={() => navigate('/xhs/history/' + run.id)}>查看详情 →</Button>
       </Group>)}
       {!data.items.length && <Text size="sm" c="dimmed">暂无采集记录。</Text>}
