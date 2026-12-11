@@ -276,7 +276,8 @@ function history(payload: Record<string, unknown>): unknown {
     )?.n || 0);
     const excluded = Number(xhsGet<Row>(
       "select count(*) n from collection_candidates where run_id = ? and verdict = 'noise'", [row.id],
-    )?.n || 0) + (snapshot.warnings || []).length;
+    )?.n || 0) + (snapshot.warnings || []).filter((item: any) =>
+      typeof item !== 'object' || item?.kind !== 'ingested').length;
     return { id: row.id, ...snapshot, ingested, excluded };
   });
   return { total, items };
@@ -287,10 +288,27 @@ function run(payload: Record<string, unknown>): unknown {
   const row = xhsGet<Row>('select snapshot from collection_runs where id = ?', [id]);
   if (!row) throw new Error('采集记录不存在');
   const snapshot = json(row.snapshot, {});
-  if (collectState.running && collectState.runId === id && collectState.snapshot) {
-    return { ...snapshot, ...collectState.snapshot };
+  const live = collectState.running && collectState.runId === id && collectState.snapshot
+    ? { ...snapshot, ...collectState.snapshot } : snapshot;
+  const warnings = (live.warnings || []) as Row[];
+  const known = new Set(warnings.filter((item) => item.kind === 'ingested').map((item) => String(item.note_id || '')));
+  for (const candidate of xhsAll<Row>(
+    "select note_id, payload, guidance from collection_candidates where run_id = ? and verdict = 'kept'", [id],
+  )) {
+    const noteId = String(candidate.note_id || '');
+    if (!noteId || known.has(noteId)) continue;
+    const data = json(candidate.payload);
+    const guidance = json(candidate.guidance);
+    const reason = guidance.ai_review?.state === 'finished'
+      ? 'AI 复核建议保留，人工确认入库'
+      : '人工确认保留入库';
+    warnings.push({
+      kind: 'ingested', note_id: noteId, title: String(data.title || ''), reason,
+      url: String(data.url || ''), at: guidance.ai_review?.at || '',
+    });
   }
-  return snapshot;
+  live.warnings = warnings;
+  return live;
 }
 
 function keywords(): unknown {
@@ -502,6 +520,10 @@ async function runCollect(
                   JSON.stringify(payload), JSON.stringify(guidance), postId],
               );
               direct += 1;
+              skip('ingested', post.note_id, post.title,
+                term.trusted
+                  ? `关键词「${term.word}」为可信任，搜索结果直接入库`
+                  : `卡片标题命中关键词「${term.word}」，直接入库`, post.url);
             }
           } else {
             xhsRun(

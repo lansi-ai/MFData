@@ -12,7 +12,7 @@ function RunBadge({ run }: { run: XhsRun }) {
   return <Badge variant="light" color={runColor[run.state]}>{status || run.state}</Badge>;
 }
 
-type LogEntry = { kind: 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string };
+type LogEntry = { kind: 'ingested' | 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string };
 
 function normalizeLogs(run?: XhsRun): LogEntry[] {
   const raw: any[] = [
@@ -33,9 +33,10 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
       return { kind: 'other', title: '', reason: item };
     }
     const reason = String(item.reason || '');
-    const kind = item.kind === 'time' || reason.includes('超出范围') ? 'time'
-      : item.kind === 'relevance' || reason.includes('关键词') || reason.includes('排除词') ? 'relevance'
-        : item.kind === 'error' ? 'error' : 'other';
+    const kind = item.kind === 'ingested' ? 'ingested'
+      : item.kind === 'time' || reason.includes('超出范围') ? 'time'
+        : item.kind === 'relevance' || reason.includes('关键词') || reason.includes('排除词') ? 'relevance'
+          : item.kind === 'error' ? 'error' : 'other';
     const noteId = String(item.note_id || '');
     return {
       kind: kind as LogEntry['kind'], title: String(item.title || ''), note_id: noteId,
@@ -46,7 +47,7 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
 }
 
 const logLabels: Record<LogEntry['kind'], string> = {
-  time: '时间范围外', relevance: '相关性不符', error: '采集失败', other: '其他',
+  ingested: '已入库', time: '时间范围外', relevance: '相关性不符', error: '采集失败', other: '其他',
 };
 
 function readable(value: string): string {
@@ -61,7 +62,8 @@ function CollectionLogs({ run }: { run: XhsRun }) {
   })).filter((group) => group.items.length);
   return <Stack gap="xs">
     <Group gap="xs">
-      {groups.map((group) => <Badge key={group.kind} variant="light" color={group.kind === 'error' ? 'red' : 'gray'}>
+      {groups.map((group) => <Badge key={group.kind} variant="light"
+        color={group.kind === 'ingested' ? 'teal' : group.kind === 'error' ? 'red' : 'gray'}>
         {logLabels[group.kind]} {group.items.length}
       </Badge>)}
     </Group>
@@ -73,7 +75,7 @@ function CollectionLogs({ run }: { run: XhsRun }) {
             <Table.Tr>
               <Table.Th style={{ width: 90 }}>笔记 ID</Table.Th>
               <Table.Th style={{ width: '32%' }}>标题</Table.Th>
-              <Table.Th>未入库原因</Table.Th>
+              <Table.Th>入库 / 未入库原因</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
