@@ -890,6 +890,37 @@ export function localDecide(payload: Record<string, unknown>): { verdict: string
   return { verdict };
 }
 
+export function localUpdatePost(payload: Record<string, unknown>): Row {
+  const id = Number(payload.id);
+  const label = String(payload.sentiment || '');
+  if (!['positive', 'neutral', 'negative'].includes(label)) throw new Error('无效的 emotions 标签');
+  const post = xhsGet<Row>('select * from posts where id = ?', [id]);
+  if (!post) throw new Error('笔记不存在');
+  const score = label === 'positive' ? 0.6 : label === 'negative' ? -0.6 : 0;
+  const extra = json(post.extra);
+  extra.sentiment_source = 'manual';
+  extra.manual_sentiment = true;
+  xhsBatch(() => {
+    xhsRun('update posts set sentiment_label = ?, sentiment_score = ?, extra = ? where id = ?',
+      [label, score, JSON.stringify(extra), id]);
+  });
+  return mapPost(xhsGet<Row>('select * from posts where id = ?', [id])!);
+}
+
+export function localDeletePost(payload: Record<string, unknown>): { deleted: boolean } {
+  const id = Number(payload.id);
+  const post = xhsGet<Row>('select id from posts where id = ?', [id]);
+  if (!post) throw new Error('笔记不存在');
+  xhsBatch(() => {
+    xhsRun('delete from note_followups where post_id = ?', [id]);
+    xhsRun('delete from post_groups where post_id = ?', [id]);
+    xhsRun('delete from group_post_noise where post_id = ?', [id]);
+    xhsRun('update collection_candidates set post_id = null where post_id = ?', [id]);
+    xhsRun('delete from posts where id = ?', [id]);
+  });
+  return { deleted: true };
+}
+
 export function localFollowup(payload: Record<string, unknown>): Row {
   const id = Number(payload.id);
   const status = String(payload.status || '');

@@ -14,6 +14,7 @@ const {
   localSyncComments, localAiStart, localAiStatus, localAiResults, localDecide,
   localFetchContent, localBatchFetchContent, localFollowup, localAddAccount,
   localEditAccount, localImportNote, localRetry, localBrowserStatus,
+  localUpdatePost, localDeletePost,
 } = require('./xhsLocal');
 
 process.on('uncaughtException', (err: Error) => { console.error('[Fatal] Uncaught exception:', err); });
@@ -1188,6 +1189,12 @@ function setupIPC() {
           return { success: true, data: localAiStatus() };
         case 'aiReviewResults':
           return { success: true, data: localAiResults(id) };
+        case 'updateSentiment':
+          if (!id) throw new Error('缺少笔记 ID');
+          return { success: true, data: localUpdatePost({ ...payload, id }) };
+        case 'deletePost':
+          if (!id) throw new Error('缺少笔记 ID');
+          return { success: true, data: localDeletePost({ id }) };
         case 'followup':
           if (!id) throw new Error('缺少笔记 ID');
           return { success: true, data: localFollowup({ ...payload, id }) };

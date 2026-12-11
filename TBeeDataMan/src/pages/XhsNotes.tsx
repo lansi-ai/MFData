@@ -247,6 +247,9 @@ function NoteDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
   const { data: note, error: loadError, reload } = useXhsResource<XhsNote>('detail', { id }, 2200);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [manageBusy, setManageBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [sentiment, setSentiment] = useState(note?.sentiment || 'neutral');
   const syncing = note?.comment_sync?.state === 'running' && note.comment_sync.post_ids.includes(id);
   const syncErrors = note?.comment_sync?.post_ids.includes(id) ? note.comment_sync.errors : [];
   const events = note?.followup_events || [];
@@ -254,6 +257,29 @@ function NoteDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
   const comments = note?.comments_preview || [];
   const ids = new Set(comments.map((comment) => comment.id).filter(Boolean));
   const topLevel = comments.filter((comment) => !comment.parent_id || !ids.has(comment.parent_id));
+
+  useEffect(() => { setSentiment(note?.sentiment || 'neutral'); }, [note?.sentiment]);
+
+  async function saveSentiment() {
+    if (manageBusy || !note) return;
+    setManageBusy(true); setError('');
+    try {
+      await xhs('updateSentiment', { id, sentiment });
+      reload(); onChanged();
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setManageBusy(false); }
+  }
+
+  async function deleteNote() {
+    if (manageBusy) return;
+    setManageBusy(true); setError('');
+    try {
+      await xhs('deletePost', { id });
+      setConfirmDelete(false);
+      onClose(); onChanged();
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setManageBusy(false); }
+  }
 
   async function apply(operation: 'followup' | 'comments', payload: Record<string, unknown> = {}) {
     if (busy) return;
@@ -270,7 +296,8 @@ function NoteDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
     }
   }
 
-  return <Modal opened onClose={onClose} title="笔记详情" centered size="lg">
+  return <>
+    <Modal opened onClose={onClose} title="笔记详情" centered size="lg">
     <Stack gap="sm">
       {(loadError || error) && <Alert color="red">{loadError || error}</Alert>}
       {!note && !loadError && <Loader size="sm" />}
@@ -287,6 +314,21 @@ function NoteDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
           <OriginalLink url={note.url} />
         </Group>
         <Title order={3} size="h5">{note.title || '无标题'}</Title>
+        <Card withBorder p="sm">
+          <Stack gap="xs">
+            <Text fw={650} size="sm">笔记管理</Text>
+            <Group align="end" gap="xs">
+              <Select size="xs" label="情感标签" data={emotionChoices} value={sentiment}
+                allowDeselect={false} disabled={manageBusy}
+                onChange={(value) => { if (value) setSentiment(value); }} />
+              <Button size="xs" variant="light" loading={manageBusy}
+                disabled={sentiment === note.sentiment} onClick={saveSentiment}>保存情感</Button>
+              <Button size="xs" variant="light" color="red" disabled={manageBusy}
+                onClick={() => setConfirmDelete(true)}>删除笔记</Button>
+            </Group>
+            <Text size="xs" c="dimmed">修改情感或删除后，看板统计会同步更新。</Text>
+          </Stack>
+        </Card>
         <Card withBorder p="sm"><Text fw={650} size="sm">笔记原文</Text><Text size="sm" className="xhs-wrap" style={{ whiteSpace: 'pre-wrap' }}>{note.content || '暂无正文'}</Text></Card>
         <NoteImages urls={note.image_urls} />
         {note.ai_review && <AiReport review={note.ai_review} />}
@@ -326,7 +368,18 @@ function NoteDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
         </Card>
       </>}
     </Stack>
-  </Modal>;
+    </Modal>
+    <Modal opened={confirmDelete} onClose={() => !manageBusy && setConfirmDelete(false)} title="删除笔记" centered>
+      <Stack gap="sm">
+        <Text size="sm">确定从正式笔记库删除这条笔记吗？关联的处理状态和复核记录会保留，但笔记不可恢复。</Text>
+        {error && <Alert color="red">{error}</Alert>}
+        <Group justify="end">
+          <Button variant="default" disabled={manageBusy} onClick={() => setConfirmDelete(false)}>取消</Button>
+          <Button color="red" loading={manageBusy} onClick={deleteNote}>确认删除</Button>
+        </Group>
+      </Stack>
+    </Modal>
+  </>;
 }
 
 export default function XhsNotes() {
