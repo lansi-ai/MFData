@@ -307,6 +307,37 @@ function run(payload: Record<string, unknown>): unknown {
     });
   }
   live.warnings = warnings;
+  const coverage = (live.coverage || []) as Row[];
+  for (const item of coverage) {
+    const group = xhsGet<Row>('select id from monitor_groups where name = ?', [item.project], 'config');
+    const rows = xhsAll<Row>(
+      `select verdict, guidance from collection_candidates
+       where run_id = ? and keyword = ? and group_id = ?`,
+      [id, item.term, group?.id ?? -1],
+    );
+    let ingested = 0; let pending = 0; let ignored = 0;
+    let ignoredTime = 0; let ignoredRelevance = 0; let ignoredManual = 0;
+    for (const candidate of rows) {
+      const guidance = json(candidate.guidance);
+      if (candidate.verdict === 'kept') ingested += 1;
+      else if (candidate.verdict === 'pending') pending += 1;
+      else if (candidate.verdict === 'noise') {
+        ignored += 1;
+        const reason = String(guidance.reason || '');
+        const source = String(guidance.source || '');
+        if (reason.includes('发布时间') || reason.includes('不在')) ignoredTime += 1;
+        else if (reason.includes('关键词') || reason.includes('排除词')) ignoredRelevance += 1;
+        else if (source === 'manual') ignoredManual += 1;
+      }
+    }
+    const duplicates = warnings.filter((entry) =>
+      entry.kind === 'duplicate' && entry.term === item.term && entry.project === item.project).length;
+    Object.assign(item, {
+      ingested, pending, ignored, ignored_time: ignoredTime,
+      ignored_relevance: ignoredRelevance, ignored_manual: ignoredManual, duplicates,
+    });
+  }
+  live.coverage = coverage;
   return live;
 }
 
@@ -432,8 +463,8 @@ async function runCollect(
   const rawLimit = Math.max(options.limit * 3, 60);
   const errors: string[] = snapshot.errors as string[] || [];
   const warnings: Row[] = snapshot.warnings as Row[] || [];
-  const skip = (kind: string, noteId: string, title: string, reason: string, url = ''): void => {
-    const entry: Row = { kind, note_id: noteId, title, reason, url, at: beijingIso() };
+  const skip = (kind: string, noteId: string, title: string, reason: string, url = '', extra: Row = {}): void => {
+    const entry: Row = { kind, note_id: noteId, title, reason, url, at: beijingIso(), ...extra };
     warnings.push(entry);
     console.log('[xhs]', `${title || noteId}：${reason}`);
   };
@@ -486,7 +517,12 @@ async function runCollect(
         const existing = xhsGet<Row>(
           'select id, verdict from collection_candidates where scope = ? and note_id = ?', [scope, post.note_id],
         );
-        if (existing) { termCount += 1; continue; }
+        if (existing) {
+          skip('duplicate', post.note_id, post.title, '笔记已存在，去重跳过', post.url,
+            { term: term.word, project: term.group_name });
+          termCount += 1;
+          continue;
+        }
         const payload = {
           note_id: post.note_id, keyword: term.word, title: post.title, content: post.content,
           author: post.author, url: post.url, publish_at: post.publish_at, likes: post.likes,
@@ -498,7 +534,7 @@ async function runCollect(
           source: 'rules', reason: '本机采集，按卡片标题分流', tags: [],
         };
         const exclude = (reason: string, kind: string): void => {
-          skip(kind, post.note_id, post.title, reason, post.url);
+          skip(kind, post.note_id, post.title, reason, post.url, { term: term.word, project: term.group_name });
           xhsBatch(() => {
             xhsRun(
               `insert into collection_candidates
@@ -535,7 +571,8 @@ async function runCollect(
               skip('ingested', post.note_id, post.title,
                 term.trusted
                   ? `关键词「${term.word}」为可信任，搜索结果直接入库`
-                  : `卡片标题命中关键词「${term.word}」，直接入库`, post.url);
+                  : `卡片标题命中关键词「${term.word}」，直接入库`, post.url,
+                { term: term.word, project: term.group_name });
             }
           } else {
             xhsRun(

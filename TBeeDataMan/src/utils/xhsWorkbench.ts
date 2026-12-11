@@ -59,6 +59,8 @@ export interface XhsProject { name: string; recent: XhsCounts; lifetime: XhsCoun
 export interface XhsCoverage {
   project: string; term: string; since: string; until: string; previous?: string;
   checkpoint?: string; state: string; reason?: string;
+  ingested?: number; pending?: number; ignored?: number;
+  ignored_time?: number; ignored_relevance?: number; ignored_manual?: number; duplicates?: number;
 }
 export interface XhsRun {
   id: string; state: string; range: string; phase?: string; target?: string;

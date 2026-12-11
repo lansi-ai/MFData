@@ -12,7 +12,7 @@ function RunBadge({ run }: { run: XhsRun }) {
   return <Badge variant="light" color={runColor[run.state]}>{status || run.state}</Badge>;
 }
 
-type LogEntry = { kind: 'ingested' | 'ignored' | 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string };
+type LogEntry = { kind: 'ingested' | 'ignored' | 'duplicate' | 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string };
 
 function normalizeLogs(run?: XhsRun): LogEntry[] {
   const raw: any[] = [
@@ -35,7 +35,8 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
     const reason = String(item.reason || '');
     const kind = item.kind === 'ingested' ? 'ingested'
       : item.kind === 'ignored' ? 'ignored'
-        : item.kind === 'time' || reason.includes('超出范围') ? 'time'
+        : item.kind === 'duplicate' ? 'duplicate'
+          : item.kind === 'time' || reason.includes('超出范围') ? 'time'
         : item.kind === 'relevance' || reason.includes('关键词') || reason.includes('排除词') ? 'relevance'
           : item.kind === 'error' ? 'error' : 'other';
     const noteId = String(item.note_id || '');
@@ -48,7 +49,7 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
 }
 
 const logLabels: Record<LogEntry['kind'], string> = {
-  ingested: '已入库', ignored: '已忽略', time: '时间范围外', relevance: '相关性不符', error: '采集失败', other: '其他',
+  ingested: '已入库', ignored: '已忽略', duplicate: '去重跳过', time: '时间范围外', relevance: '相关性不符', error: '采集失败', other: '其他',
 };
 
 function readable(value: string): string {
@@ -175,9 +176,18 @@ function RunDetail({ runId }: { runId: string }) {
             <Table.Td><Text fw={600} size="sm">{item.term}</Text><Text c="dimmed" size="xs">{item.project}</Text></Table.Td>
             <Table.Td><Text size="sm">{xhsTime(item.since)} 至 {xhsTime(item.until)}</Text>
               <Text c="dimmed" size="xs">增量断点 {xhsTime(item.checkpoint || item.previous)}</Text></Table.Td>
-            <Table.Td><Badge variant="light" color={item.state === 'covered' ? 'teal' : item.state === 'pending' ? 'blue' : 'orange'}>
-              {item.state === 'covered' ? '已覆盖' : item.state === 'pending' ? '待确认' : item.state === 'gap' ? '覆盖不足' : '失败'}</Badge>
-              {item.reason && <Text size="xs" c="dimmed">{item.reason}</Text>}</Table.Td>
+            <Table.Td>
+              <Group gap="xs" wrap="nowrap">
+                <Badge variant="light" color={item.state === 'covered' ? 'teal' : item.state === 'pending' ? 'blue' : 'orange'}>
+                  {item.state === 'covered' ? '已覆盖' : item.state === 'pending' ? '待确认' : item.state === 'gap' ? '覆盖不足' : '失败'}
+                </Badge>
+                <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                  入库 {item.ingested ?? 0} · 忽略 {item.ignored ?? 0}
+                  （时间外 {item.ignored_time ?? 0} · 相关性 {item.ignored_relevance ?? 0} · 人工 {item.ignored_manual ?? 0} · 去重 {item.duplicates ?? 0}）
+                </Text>
+              </Group>
+              {item.reason && <Text size="xs" c="dimmed">{item.reason}</Text>}
+            </Table.Td>
           </Table.Tr>)}</Table.Tbody>
         </Table></Table.ScrollContainer> : <Text size="sm" c="dimmed">此批次无关键词覆盖记录。</Text>}
         <Card withBorder mt="md" p="sm"><Group justify="space-between" mb="xs">
