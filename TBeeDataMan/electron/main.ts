@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain, nativeTheme } = require('electron');
+const { app, BrowserWindow, shell, ipcMain, nativeTheme, dialog } = require('electron');
 const path = require('path');
 const axios = require('axios');
 const cheerio = require('cheerio');
@@ -8,9 +8,13 @@ const { SocksProxyAgent } = require('socks-proxy-agent');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const updater = require('./updater');
-const { initXhsStore } = require('./xhsStore');
-const { localWorkbench, LOCAL_READ_OPS, localCollect, localStop, localSaveKeywords,
-  localSyncComments, localAiStart, localAiStatus, localAiResults, localDecide } = require('./xhsLocal');
+const { initXhsStore, xhsDbPath, xhsConfigDbPath } = require('./xhsStore');
+const {
+  localWorkbench, LOCAL_READ_OPS, localCollect, localStop, localSaveKeywords,
+  localSyncComments, localAiStart, localAiStatus, localAiResults, localDecide,
+  localFetchContent, localBatchFetchContent, localFollowup, localAddAccount,
+  localEditAccount, localImportNote, localRetry, localBrowserStatus,
+} = require('./xhsLocal');
 
 process.on('uncaughtException', (err: Error) => { console.error('[Fatal] Uncaught exception:', err); });
 process.on('unhandledRejection', (reason: any) => { console.error('[Fatal] Unhandled rejection:', reason); });
@@ -1156,90 +1160,51 @@ function setupIPC() {
   ipcMain.handle('api:xhs:workbench', async (_event, operation: string, payload: any = {}) => {
     const cfg = getXhsConfig();
     const id = String(payload.id || '');
-    if (operation === 'collect') {
-      try { return { success: true, data: await localCollect(payload) }; }
-      catch (err: any) { return { success: false, error: err?.message || String(err) }; }
-    }
-    if (operation === 'stop') return { success: true, data: { stopped: localStop() } };
-    if (operation === 'decide') {
-      try { return { success: true, data: localDecide(payload) }; }
-      catch (err: any) { return { success: false, error: err?.message || String(err) }; }
-    }
-    if (operation === 'saveKeywords') {
-      localSaveKeywords(payload?.items || []);
-      return { success: true, data: { ok: true } };
-    }
     const llmCfg = { apiKey: cfg.llmApiKey, baseUrl: cfg.llmBaseUrl, model: cfg.llmModel };
-    if (operation === 'comments' && id) {
-      try { return { success: true, data: await localSyncComments(id, llmCfg) }; }
-      catch (err: any) { return { success: false, error: err?.message || String(err) }; }
-    }
-    if (operation === 'startAiReview') {
-      return { success: true, data: localAiStart((payload?.candidate_ids || []).map(Number), llmCfg) };
-    }
-    if (operation === 'aiReviewStatus') return { success: true, data: localAiStatus() };
-    if (operation === 'aiReviewResults') {
-      try { return { success: true, data: localAiResults(id) }; }
-      catch (err: any) { return { success: false, error: err?.message || String(err) }; }
-    }
-    if (LOCAL_READ_OPS.has(operation)) {
-      try { return { success: true, data: localWorkbench(operation, payload) }; }
-      catch (err: any) { return { success: false, error: err?.message || String(err) }; }
-    }
-    const runId = String(payload.runId || '');
-    const notePath = /^\d+$/.test(id) ? `notes/${id}` : '';
-    const runPath = /^[a-zA-Z0-9-]{1,64}$/.test(runId) ? `runs/${runId}` : '';
-    const accountPath = /^[a-f0-9]{24}$/.test(id) ? `accounts/${id}` : '';
-    const aiResultsPath = id === 'pending' ? 'ai-review/pending-results'
-      : /^[a-f0-9]{32}$/.test(id) ? `ai-review/${id}/results` : '';
-    const methods: Record<string, [string, string, any?]> = {
-      dashboard: ['GET', 'dashboard', { hours: payload.hours }],
-      notes: ['GET', 'notes', payload],
-      review: ['GET', 'review', payload],
-      accounts: ['GET', 'accounts'],
-      keywords: ['GET', 'keywords'],
-      saveKeywords: ['POST', 'keywords', { items: payload?.items || [] }],
-      history: ['GET', '/api/collect/history', payload],
-      collect: ['POST', 'collect', {
-        ...payload, limit: Math.max(1, Math.min(1000, Math.floor(cfg.limit || 30))),
-      }],
-      stop: ['POST', '/api/collect/stop'],
-      detail: ['GET', notePath],
-      comments: ['POST', notePath && `${notePath}/comments`],
-      followup: ['PUT', notePath && `${notePath}/followup`, { status: payload.status, comment_id: payload.comment_id }],
-      run: ['GET', runPath],
-      retry: ['POST', runPath && `${runPath}/retry`],
-      addAccount: ['POST', 'accounts', payload],
-      editAccount: ['PUT', accountPath, payload],
-      importNote: ['POST', 'official-notes', { url: payload.url }],
-      decide: ['PUT', runPath && notePath && `/api/collect/${runId}/review/${id}`, {
-        verdict: payload.verdict, kind: payload.kind, sentiment: payload.sentiment,
-      }],
-      startAiReview: ['POST', 'ai-review', { candidate_ids: payload.candidate_ids }],
-      aiReviewStatus: ['GET', 'ai-review'],
-      aiReviewResults: ['GET', aiResultsPath],
-    };
-    const request = Object.prototype.hasOwnProperty.call(methods, operation) ? methods[operation] : undefined;
-    if (!request?.[1]) return { success: false, error: '操作或参数无效。' };
     try {
-      if (cfg.mode === 'local') {
-        const service = await ensureXhsService();
-        if (!service.ok) return { success: false, error: service.error };
+      switch (operation) {
+        case 'collect':
+          return { success: true, data: await localCollect({ ...payload, limit: cfg.limit }) };
+        case 'stop':
+          return { success: true, data: { stopped: localStop() } };
+        case 'retry':
+          return { success: true, data: await localRetry({ ...payload, limit: cfg.limit, sort: payload.sort || 'time_descending' }) };
+        case 'decide':
+          return { success: true, data: localDecide(payload) };
+        case 'saveKeywords':
+          localSaveKeywords(payload?.items || []);
+          return { success: true, data: { ok: true } };
+        case 'comments':
+          if (!id) throw new Error('缺少笔记 ID');
+          return { success: true, data: await localSyncComments(id, llmCfg) };
+        case 'fetchContent':
+          if (!id) throw new Error('缺少笔记 ID');
+          return { success: true, data: await localFetchContent(id, payload.kind === 'post' ? 'post' : 'candidate') };
+        case 'batchFetchContent':
+          return { success: true, data: await localBatchFetchContent((payload.ids || []).map(Number), payload.kind === 'post' ? 'post' : 'candidate') };
+        case 'startAiReview':
+          return { success: true, data: localAiStart((payload?.candidate_ids || []).map(Number), llmCfg) };
+        case 'aiReviewStatus':
+          return { success: true, data: localAiStatus() };
+        case 'aiReviewResults':
+          return { success: true, data: localAiResults(id) };
+        case 'followup':
+          if (!id) throw new Error('缺少笔记 ID');
+          return { success: true, data: localFollowup({ ...payload, id }) };
+        case 'addAccount':
+          return { success: true, data: localAddAccount({ ...payload, url: payload.url || payload.profile }) };
+        case 'editAccount':
+          return { success: true, data: localEditAccount({ ...payload, id, url: payload.url || payload.profile }) };
+        case 'importNote':
+          return { success: true, data: await localImportNote(payload) };
+        case 'browserStatus':
+          return { success: true, data: await localBrowserStatus() };
+        default:
+          if (LOCAL_READ_OPS.has(operation)) return { success: true, data: localWorkbench(operation, payload) };
+          return { success: false, error: '操作或参数无效。' };
       }
-      const [method, endpoint, values] = request;
-      const local = cfg.mode === 'local';
-      const base = local ? `http://127.0.0.1:${cfg.localPort}` : cfg.server;
-      const res = await axios({
-        method, url: base + (endpoint.startsWith('/') ? endpoint : '/api/xhs/workbench/' + endpoint),
-        headers: local ? undefined : { 'X-Import-Token': cfg.token },
-        params: method === 'GET' ? values : undefined,
-        data: method !== 'GET' ? values : undefined,
-        timeout: 30000,
-      });
-      return { success: true, data: res.data };
-    } catch (error: any) {
-      const detail = error?.response?.data?.detail;
-      return { success: false, error: typeof detail === 'string' ? detail : detail?.message || error.message };
+    } catch (err: any) {
+      return { success: false, error: err?.message || String(err) };
     }
   });
   ipcMain.handle('api:xhs:data', async (_event, params) => {
@@ -1366,6 +1331,29 @@ function setupIPC() {
   });
 
   ipcMain.handle('api:xhs:config', () => getXhsConfig());
+
+  ipcMain.handle('api:xhs:export-db', async () => {
+    try {
+      const picked = await dialog.showOpenDialog({
+        title: '导出小红书舆情数据库',
+        properties: ['openDirectory'],
+        buttonLabel: '导出到此目录',
+      });
+      if (picked.canceled || !picked.filePaths[0]) return { success: false, canceled: true };
+      const folder = picked.filePaths[0];
+      const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+      const files = [
+        [xhsConfigDbPath(), path.join(folder, `xhsyq-config-${stamp}.db`)],
+        [xhsDbPath(), path.join(folder, `xhsyq-data-${stamp}.db`)],
+      ];
+      for (const [source, target] of files) {
+        if (fs.existsSync(source)) fs.copyFileSync(source, target);
+      }
+      return { success: true, folder, files: files.map((item) => item[1]) };
+    } catch (err: any) {
+      return { success: false, error: err?.message || String(err) };
+    }
+  });
 
   ipcMain.handle('api:xhs:create-group', async (_event, payload) => {
     const cfg = getXhsConfig();

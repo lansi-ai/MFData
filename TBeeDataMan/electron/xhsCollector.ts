@@ -5,8 +5,13 @@ import { beijingIso, parseXhsDateLabel, toInt } from './xhsDates';
 const UA_MOBILE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
 export interface NoteDetail {
+  note_id: string;
   title: string;
   content: string;
+  author: string;
+  author_id: string;
+  url: string;
+  publish_at: string;
   images: string[];
   comments: { id: string; author: string; user_id: string; parent_id: string; content: string; likes: number }[];
   comment_count: number;
@@ -20,10 +25,10 @@ export async function fetchNoteDetail(url: string): Promise<NoteDetail> {
   });
   const html = String(response.data || '');
   const match = html.match(/__INITIAL_STATE__\s*=\s*([\s\S]*?)<\/script>/);
-  if (!match) return { title: '', content: '', images: [], comments: [], comment_count: 0 };
+  if (!match) return { note_id: '', title: '', content: '', author: '', author_id: '', url: '', publish_at: '', images: [], comments: [], comment_count: 0 };
   let state: any;
   try { state = JSON.parse(match[1].replace(/\bundefined\b/g, 'null')); } catch {
-    return { title: '', content: '', images: [], comments: [], comment_count: 0 };
+    return { note_id: '', title: '', content: '', author: '', author_id: '', url: '', publish_at: '', images: [], comments: [], comment_count: 0 };
   }
   const data = state?.noteData?.data || {};
   const note = data.noteData || {};
@@ -46,9 +51,19 @@ export async function fetchNoteDetail(url: string): Promise<NoteDetail> {
     const list = item.infoList || item.info_list || [];
     return String(list.find((entry: any) => entry.url)?.url || item.url || '');
   }).filter(Boolean);
+  const noteIdMatch = String(url).match(/\/(?:explore|discovery\/item)\/([0-9a-zA-Z]{16,32})/);
+  const rawTime = note.time ? Number(note.time) : NaN;
+  const publishAt = Number.isFinite(rawTime) && rawTime > 0
+    ? beijingIso(rawTime > 1e12 ? rawTime : rawTime * 1000)
+    : '';
   return {
+    note_id: noteIdMatch ? noteIdMatch[1] : String(note.noteId || ''),
     title: String(note.title || ''),
     content: String(note.desc || ''),
+    author: String(note.user?.nickname || note.user?.nickName || ''),
+    author_id: String(note.user?.userId || note.user?.user_id || ''),
+    url: String(url),
+    publish_at: publishAt,
     images,
     comments,
     comment_count: Number(data.commentData?.commentCount || 0),
@@ -195,7 +210,7 @@ export async function parseNote(url: string, port = 9222): Promise<ParsedNote> {
 }
 
 export async function collectWindow(
-  keyword: string, since: Date, limit: number, port = 9222,
+  keyword: string, since: Date, limit: number, port = 9222, sort = 'time_descending',
 ): Promise<{ posts: CollectedPost[]; covered: boolean; reason: string }> {
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const context = browser.contexts()[0] || await browser.newContext();
@@ -209,7 +224,7 @@ export async function collectWindow(
       try {
         const data = JSON.parse(request.postData()!);
         if (data.keyword !== undefined && data.page !== undefined) {
-          data.sort = 'time_descending';
+          data.sort = sort;
           sorted = true;
           await route.continue({ postData: JSON.stringify(data) });
           return;

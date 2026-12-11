@@ -61,19 +61,26 @@ function AiReport({ review }: { review: XhsAiReview }) {
 }
 
 function NoteImages({ urls = [] }: { urls?: string[] }) {
-  const [active, setActive] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
   if (!urls.length) return null;
+  const hasPreview = activeIndex >= 0 && activeIndex < urls.length;
   return <div>
     <Text size="sm" fw={650} mb={4}>原帖图片 · {urls.length} 张（点击查看大图）</Text>
     <Group gap="xs">{urls.map((url, index) => (
-      <div key={url} style={{ cursor: 'zoom-in' }} onClick={() => setActive(url)} title={`查看原帖图片 ${index + 1}`}>
+      <div key={url} style={{ cursor: 'zoom-in' }} onClick={() => setActiveIndex(index)} title={`查看原帖图片 ${index + 1}`}>
         <Image src={url} alt={`原帖图片 ${index + 1}`}
           w={82} h={82} radius="sm" fit="cover" loading="lazy" />
       </div>
     ))}</Group>
-    <Modal opened={!!active} onClose={() => setActive(null)} centered size="xl" padding="lg"
-      title="原帖图片">
-      {active && <Image src={active} alt="原帖图片" fit="contain" mah="75vh" />}
+    <Modal opened={hasPreview} onClose={() => setActiveIndex(-1)} centered size="xl" padding="lg"
+      title={<Group gap="xs">
+        <Text>原帖图片 {hasPreview ? `${activeIndex + 1} / ${urls.length}` : ''}</Text>
+        <Button size="compact-xs" variant="subtle" disabled={activeIndex <= 0}
+          onClick={() => setActiveIndex((index) => index - 1)}>上一张</Button>
+        <Button size="compact-xs" variant="subtle" disabled={activeIndex >= urls.length - 1}
+          onClick={() => setActiveIndex((index) => index + 1)}>下一张</Button>
+      </Group>}>
+      {hasPreview && <Image src={urls[activeIndex]} alt="原帖图片" fit="contain" mah="75vh" />}
     </Modal>
   </div>;
 }
@@ -113,6 +120,18 @@ function AiResultsDialog({ id, onClose, onApplied }: { id: string; onClose: () =
   const chosen = rows.filter((note) => decisions[note.id]);
   const kept = chosen.filter((note) => decisions[note.id] === 'kept').length;
   const labelFor = (note: XhsAiResultItem) => labels[note.id] || note.ai_review?.sentiment || note.sentiment || 'neutral';
+
+  function fillFromAi() {
+    const nextDecisions: Record<number, Verdict | ''> = {};
+    const nextLabels: Record<number, string> = {};
+    for (const note of rows) {
+      const recommendation = note.ai_review?.recommendation;
+      nextDecisions[note.id] = recommendation === 'keep' ? 'kept' : recommendation === 'noise' ? 'noise' : '';
+      nextLabels[note.id] = labelFor(note);
+    }
+    setDecisions(nextDecisions);
+    setLabels(nextLabels);
+  }
 
   async function apply() {
     if (busy || !chosen.length) return;
@@ -183,6 +202,7 @@ function AiResultsDialog({ id, onClose, onApplied }: { id: string; onClose: () =
         <Text size="sm" c="dimmed" aria-live="polite">保留 {kept} 条 · 忽略 {chosen.length - kept} 条 · 暂不处理 {rows.length - chosen.length} 条</Text>
         <Group gap="xs">
           <Button variant="default" disabled={busy} onClick={onClose}>关闭</Button>
+          <Button variant="light" color="violet" disabled={busy || !rows.length} onClick={fillFromAi}>一键按 AI 建议填充</Button>
           <Button loading={busy} disabled={!chosen.length} onClick={apply}>提交人工确认</Button>
         </Group>
       </Group>
@@ -322,6 +342,7 @@ export default function XhsNotes() {
   const official = params.get('official') === 'true';
   const runId = params.get('runId') || '';
   const followup = params.get('followup') || '';
+  const contentStatus = params.get('content') || '';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const detail = Number(params.get('note')) || 0;
   const [candidateSeed, setCandidate] = useState<XhsNote>();
@@ -338,20 +359,26 @@ export default function XhsNotes() {
   const [confirmKeep, setConfirmKeep] = useState(false);
   const [bulkLabels, setBulkLabels] = useState<Record<string, string>>({});
   const [bulkResult, setBulkResult] = useState<{
-    scope: string; verdict: Verdict; succeeded: number; failed: { key: string; title: string; reason: string }[];
+    scope: string; verdict?: Verdict; kind?: 'content'; succeeded: number; failed: { key: string; title: string; reason: string }[];
   }>();
   const [importing, setImporting] = useState(false);
   const [url, setUrl] = useState('');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const dashboard = useXhsResource<XhsDashboardData>('dashboard', { hours: 24 });
   const history = useXhsResource<XhsPage<XhsRun>>('history', { limit: 100 });
   const aiJob = useXhsResource<XhsAiJob>('aiReviewStatus', {}, tab === 'pending' ? 1500 : 0);
   const result = useXhsResource<XhsPage<XhsNote>>(kept ? 'notes' : 'review', kept ? {
     project, sentiment, followup, hours: hours ? Number(hours) : 0, since: since || undefined,
-    until: until || undefined, official, q: search, limit: pageSize, offset: (page - 1) * pageSize,
-  } : { project, run_id: runId, verdict: tab, limit: pageSize, offset: (page - 1) * pageSize });
+    until: until || undefined, official, q: debouncedSearch, content_status: contentStatus || undefined,
+    limit: pageSize, offset: (page - 1) * pageSize,
+  } : {
+    project, run_id: runId, verdict: tab, content_status: contentStatus || undefined,
+    limit: pageSize, offset: (page - 1) * pageSize,
+  });
   const rows = result.data?.items || [];
   const candidate = candidateSeed && (rows.find((row) => reviewKey(row) === reviewKey(candidateSeed)) || candidateSeed);
+  const candidateIndex = candidate ? rows.findIndex((row) => reviewKey(row) === reviewKey(candidate)) : -1;
   const candidateAi = candidate && aiResult(candidate);
   const activeAi = aiJob.data?.state === 'running';
   const job = aiJob.data;
@@ -370,6 +397,11 @@ export default function XhsNotes() {
   const outcome = canSelect && bulkResult?.scope === selectionScope ? bulkResult : undefined;
 
   useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
     if (aiJob.data?.done) reloadNotes();
   }, [aiJob.data?.id, aiJob.data?.done, reloadNotes]);
 
@@ -384,7 +416,7 @@ export default function XhsNotes() {
 
   function filter(values: Record<string, string>, resetPage = true) {
     const next = new URLSearchParams(params);
-    if (['tab', 'project', 'runId', 'page'].some((key) => key in values)) {
+    if (['tab', 'project', 'runId', 'page', 'content'].some((key) => key in values)) {
       setSelection(undefined);
       setConfirmIgnore(false);
       setConfirmKeep(false);
@@ -461,6 +493,26 @@ export default function XhsNotes() {
     }
   }
 
+  async function fetchSelectedContent() {
+    if (!canSelect || bulkBusy || !picked.length) return;
+    setBulkBusy(true); setError('');
+    try {
+      const response = await xhs<{ items: { id: number; error?: string }[] }>('batchFetchContent', {
+        ids: picked.map((note) => note.id), kind: 'candidate',
+      });
+      const failed = (response?.items || []).filter((item) => item.error);
+      setBulkResult({
+        scope: selectionScope, kind: 'content', succeeded: picked.length - failed.length,
+        failed: failed.map((item) => ({ key: String(item.id), title: String(item.id), reason: item.error || '' })),
+      });
+      result.reload();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   function prepareBulkKeep() {
     if (!picked.some((note) => aiResult(note)?.sentiment)) {
       void decideSelected('kept');
@@ -498,6 +550,9 @@ export default function XhsNotes() {
     </Group>
     <Card withBorder><Group gap="xs">
       <SegmentedControl value={tab} disabled={bulkBusy} onChange={(value) => filter({ tab: value, runId: '' })} data={tabOptions} />
+      <Select aria-label="内容状态" data={[
+        { value: '', label: '全部内容' }, { value: 'fetched', label: '已采集内容' }, { value: 'unfetched', label: '未采集内容' },
+      ]} value={contentStatus} disabled={bulkBusy} onChange={(value) => filter({ content: value || '' })} />
       <Select aria-label="项目" data={choices(projectOptions, '全部项目')} value={project}
         allowDeselect={false} disabled={bulkBusy} onChange={(value) => filter({ project: value || '' })} />
       {kept ? <>
@@ -523,7 +578,7 @@ export default function XhsNotes() {
       onResults={readyAiResultsId ? () => setAiResultsId(readyAiResultsId) : undefined} />}
     {outcome && <Alert color={outcome.failed.length ? 'orange' : 'teal'} role="status">
       <Text size="sm">
-        {outcome.verdict === 'kept' ? '批量保留' : '批量忽略'}成功 {outcome.succeeded} 条
+        {outcome.kind === 'content' ? '批量采集内容' : outcome.verdict === 'kept' ? '批量保留' : '批量忽略'}成功 {outcome.succeeded} 条
         {outcome.failed.length ? `，失败 ${outcome.failed.length} 条。` : '。'}
       </Text>
       {outcome.failed.length > 0 && <Stack gap={4} mt="xs">{outcome.failed.map((item) => (
@@ -547,6 +602,8 @@ export default function XhsNotes() {
           <Text size="sm" c="dimmed" aria-live="polite">已选 {picked.length} 条</Text>
         </Group>
         <Group gap="xs">
+          <Button size="xs" variant="light" loading={bulkBusy}
+            disabled={!pickedCandidates.length || startingAi || activeAi} onClick={fetchSelectedContent}>仅采集内容</Button>
           <Button size="xs" color="violet" variant="light" loading={startingAi}
             disabled={!pickedCandidates.length || bulkBusy || activeAi} onClick={() => startAiReview(pickedCandidates)}>AI 复核所选</Button>
           <Button size="xs" variant="light" disabled={!picked.length || bulkBusy || startingAi || pickedInAi} onClick={() => setConfirmIgnore(true)}>批量忽略</Button>
@@ -561,6 +618,9 @@ export default function XhsNotes() {
           <Stack gap={4} style={{ minWidth: 0, flex: '1 1 250px' }}>
             <Group gap="xs"><Sentiment value={item.sentiment} />
               <AiBadge review={aiResult(item)} />
+              {!kept && <Badge variant="light" color={item.content_fetched ? 'teal' : 'gray'}>
+                {item.content_fetched ? '已采集内容' : '未采集内容'}
+              </Badge>}
               {isInAiBatch(item) && <Badge color="violet" variant="outline">AI 复核中</Badge>}
               {item.sentiment === 'negative' && kept && <FollowupBadge value={item.followup} />}
               <Text size="xs" c="dimmed">{(item.projects || [item.keyword]).filter(Boolean).join('、')}</Text></Group>
@@ -583,7 +643,13 @@ export default function XhsNotes() {
     {aiResultsId && <AiResultsDialog key={aiResultsId} id={aiResultsId} onClose={() => setAiResultsId('')}
       onApplied={() => { reloadNotes(); aiJob.reload(); }} />}
     {detail > 0 && <NoteDetail key={detail} id={detail} onChanged={result.reload} onClose={() => filter({ note: '' }, false)} />}
-    <Modal opened={!!candidate} onClose={() => !busy && setCandidate(undefined)} title={tab === 'pending' ? '复核候选' : '已忽略候选'} size="lg" centered>
+    <Modal opened={!!candidate} onClose={() => !busy && setCandidate(undefined)}
+      title={<Group gap="xs"><Text>{tab === 'pending' ? '复核候选' : '已忽略候选'}</Text>
+        <Button size="compact-xs" variant="subtle" disabled={candidateIndex <= 0 || busy}
+          onClick={() => setCandidate(rows[candidateIndex - 1])}>上一条</Button>
+        <Button size="compact-xs" variant="subtle" disabled={candidateIndex < 0 || candidateIndex >= rows.length - 1 || busy}
+          onClick={() => setCandidate(rows[candidateIndex + 1])}>下一条</Button>
+      </Group>} size="lg" centered>
       {candidate && <Stack gap="sm"><Sentiment value={candidate.sentiment} /><Text fw={650}>{candidate.title}</Text>
         <Group gap="xs"><Text size="sm">{candidate.author || '未知作者'}</Text><NoteTimes note={candidate} /></Group>
         <Text size="sm" className="xhs-wrap" style={{ whiteSpace: 'pre-wrap' }}>{candidate.content || '暂无正文'}</Text>

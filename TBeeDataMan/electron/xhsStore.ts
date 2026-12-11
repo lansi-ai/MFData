@@ -9,6 +9,7 @@ let dataDb: Database | null = null;
 let configDb: Database | null = null;
 let dataFile = '';
 let configFile = '';
+let batchDepth = 0;
 
 export function xhsDbPath(): string {
   return dataFile || path.join(app.getPath('userData'), 'xhsyq-data.db');
@@ -56,6 +57,17 @@ export function saveXhsStore(): void {
   if (configDb && configFile) fs.writeFileSync(configFile, Buffer.from(configDb.export()));
 }
 
+/** 批量写入：块内不逐条落盘，块结束后一次性保存，显著减少写盘次数。 */
+export function xhsBatch<T>(fn: () => T): T {
+  batchDepth += 1;
+  try {
+    return fn();
+  } finally {
+    batchDepth -= 1;
+    if (batchDepth === 0) saveXhsStore();
+  }
+}
+
 export function xhsAll<T = Record<string, unknown>>(sql: string, params: unknown[] = [], which: StoreName = 'data'): T[] {
   const stmt = getDatabase(which).prepare(sql);
   try {
@@ -74,7 +86,7 @@ export function xhsGet<T = Record<string, unknown>>(sql: string, params: unknown
 
 export function xhsRun(sql: string, params: unknown[] = [], which: StoreName = 'data'): void {
   getDatabase(which).run(sql, params as never);
-  saveXhsStore();
+  if (batchDepth === 0) saveXhsStore();
 }
 
 export function xhsClose(): void {

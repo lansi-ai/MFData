@@ -16,7 +16,7 @@ export default function XhsCollectionActions({ running = false, showSettings = f
   const [stopping, setStopping] = useState(false);
   const [stopNote, setStopNote] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [keywords, setKeywords] = useState<{ word: string; enabled: boolean; trusted: boolean; project?: string }[]>([]);
+  const [keywords, setKeywords] = useState<{ word: string; enabled: boolean; trusted: boolean; project?: string; last_collected?: string }[]>([]);
   const [draft, setDraft] = useState('');
   const [settingsError, setSettingsError] = useState('');
   const backfill = mode === 'backfill';
@@ -77,7 +77,7 @@ export default function XhsCollectionActions({ running = false, showSettings = f
   async function openSettings() {
     setSettingsError(''); setDraft('');
     try {
-      const result = await xhs<{ items?: { word: string; enabled: boolean; trusted: boolean; project?: string }[] }>('keywords');
+      const result = await xhs<{ items?: { word: string; enabled: boolean; trusted: boolean; project?: string; last_collected?: string }[] }>('keywords');
       setKeywords(result?.items || []);
       setSettingsOpen(true);
     } catch (failure) {
@@ -88,9 +88,9 @@ export default function XhsCollectionActions({ running = false, showSettings = f
   function addKeyword() {
     const word = draft.trim();
     if (!word || keywords.some((item) => item.word === word)) return;
-    const project = word.includes('鹅创营') ? '鹅创营'
-      : word.includes('空间站') ? '未来信号空间站'
-        : word.split(/\s+/)[0];
+    const existing = keywords.find((item) => item.project && word.includes(item.project));
+    const project = existing?.project
+      || (word.includes('鹅创营') ? '鹅创营' : word.includes('空间站') ? '未来信号空间站' : word.split(/\s+/)[0]);
     setKeywords([...keywords, { word, enabled: true, trusted: true, project }]);
     setDraft('');
   }
@@ -140,7 +140,7 @@ export default function XhsCollectionActions({ running = false, showSettings = f
             <TextInput label="结束日期" type="date" value={end} onChange={(event) => setEnd(event.currentTarget.value)} />
           </Group>}
           <Text size="sm" c="dimmed">补采指定时间范围，现有增量断点继续保留。</Text>
-        </> : <Text size="sm" c="dimmed">已有断点的关键词重叠回查 10 分钟。首次默认采最近 24 小时。</Text>}
+        </> : <Text size="sm" c="dimmed">已有断点的关键词重叠回查 1 小时，按笔记 ID 去重。首次默认采最近 24 小时。</Text>}
         {error && <Alert color="red">{error}</Alert>}
         <Group justify="space-between">
           <Button variant="subtle" disabled={busy} onClick={openBrowser}>打开采集浏览器</Button>
@@ -151,8 +151,8 @@ export default function XhsCollectionActions({ running = false, showSettings = f
     <Modal opened={settingsOpen} onClose={() => !busy && setSettingsOpen(false)} title="采集关键词" centered size="xl" styles={{ content: { minHeight: 520 } }}>
       <Stack gap="sm">
         <Text size="sm" c="dimmed">
-          「可信任」= 搜索结果直接入库；「需核对」= 读取笔记详情，必须命中关键词才入库。
-          关闭「启用」即停用该关键词。保存后下次采集生效。
+          「可信任」= 搜索结果直接入库；「需核对」= 标题命中关键词的直接入库，未命中的进入待复核。
+          关闭「启用」即停用该关键词。重叠回查 1 小时并按笔记 ID 去重。保存后下次采集生效。
         </Text>
         {keywords.length === 0 ? <Text size="sm" c="dimmed">暂无关键词，请在下方添加。</Text> : (
           <Table withTableBorder withColumnBorders verticalSpacing="xs" horizontalSpacing="sm">
@@ -161,6 +161,7 @@ export default function XhsCollectionActions({ running = false, showSettings = f
                 <Table.Th>关键词</Table.Th>
                 <Table.Th style={{ width: 90 }}>可信任</Table.Th>
                 <Table.Th style={{ width: 80 }}>启用</Table.Th>
+                <Table.Th style={{ width: 130 }}>上次采到</Table.Th>
                 <Table.Th style={{ width: 60 }}>操作</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -171,7 +172,7 @@ export default function XhsCollectionActions({ running = false, showSettings = f
                 return groups;
               }, {})).flatMap(([project, items]) => [
                 <Table.Tr key={`group-${project}`}>
-                  <Table.Td colSpan={4} bg="var(--mantine-color-default)">
+                  <Table.Td colSpan={5} bg="var(--mantine-color-default)">
                     <Text size="sm" fw={700}>{project}</Text>
                   </Table.Td>
                 </Table.Tr>,
@@ -199,6 +200,9 @@ export default function XhsCollectionActions({ running = false, showSettings = f
                         onChange={(event) => setKeywords(keywords.map((row) =>
                           row.word === item.word ? { ...row, enabled: event.currentTarget.checked } : row))}
                       />
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="xs" c="dimmed">{item.last_collected ? item.last_collected.slice(0, 16).replace('T', ' ') : '未采集'}</Text>
                     </Table.Td>
                     <Table.Td>
                       <Button variant="subtle" color="red" size="compact-xs"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Stack, Text, Title } from '@mantine/core';
 import { IconArrowRight } from '@tabler/icons-react';
@@ -69,16 +69,49 @@ export default function XhsMonitor() {
   const [metric, setMetric] = useState('all');
   const [scope, setScope] = useState<'recent' | 'lifetime'>('recent');
   const { data, error, reload } = useXhsResource<XhsDashboardData>('dashboard', { hours }, 8000);
+  const browser = useXhsResource<{ connected: boolean }>('browserStatus', {}, 5000);
+  const [envError, setEnvError] = useState('');
   const latest = data?.latest;
   const hasResults = !!data?.last_success || data?.projects.some((project) => project.lifetime.total > 0)
     || latest?.coverage?.some((item) => item.state === 'covered');
   const priority = data?.priority;
   const noteHours = scope === 'recent' ? 24 : undefined;
+  const [aiConfigured, setAiConfigured] = useState(false);
+  useEffect(() => {
+    void window.electronAPI.getConfig().then((cfg: any) => setAiConfigured(!!cfg?.llmApiKey)).catch(() => {});
+  }, []);
+
+  async function openCollector() {
+    setEnvError('');
+    try {
+      const result = await window.electronAPI.xhsOpenDebugBrowser();
+      if (!result?.success) setEnvError(result?.error || '无法打开采集浏览器');
+    } catch (cause) { setEnvError((cause as Error).message); }
+  }
   return <Stack className="xhs-page" gap="md">
     <Group justify="space-between" align="end">
       <div><Title order={1} size="h2">小红书舆情看板</Title><Text size="sm" c="dimmed">手动采集 · 项目舆情与处理进度</Text></div>
-      <XhsCollectionActions running={data?.running} />
+      <XhsCollectionActions running={data?.running} showSettings />
     </Group>
+    <Card withBorder py="xs">
+      <Group justify="space-between" wrap="wrap">
+        <Group gap="xs">
+          <Text size="sm" fw={600}>运行环境</Text>
+          <Badge variant="light" color={browser.data?.connected ? 'teal' : 'red'}>
+            采集浏览器 {browser.data?.connected ? '已连接' : '未连接'}
+          </Badge>
+          <Badge variant="light" color={aiConfigured ? 'teal' : 'orange'}>
+            AI 复核 {aiConfigured ? '已配置' : '未配置'}
+          </Badge>
+        </Group>
+        <Group gap="xs">
+          {!browser.data?.connected && <Button size="compact-sm" variant="light" onClick={openCollector}>打开采集浏览器</Button>}
+          {!aiConfigured && <Button size="compact-sm" variant="default" onClick={() => navigate('/settings')}>前往配置</Button>}
+          <Button size="compact-sm" variant="subtle" onClick={() => browser.reload()}>重新检测</Button>
+        </Group>
+      </Group>
+      {envError && <Text size="xs" c="red" mt="xs">{envError}</Text>}
+    </Card>
     {error && <Alert color="red" title="读取看板失败"><Group justify="space-between">{error}<Button size="xs" variant="light" onClick={reload}>重试</Button></Group></Alert>}
     {!data && !error && <Loader size="sm" />}
     {data && <>

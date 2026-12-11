@@ -45,11 +45,13 @@ export interface XhsNote {
   official?: string; sentiment?: string; followup: Followup; comments?: number; comments_preview?: XhsComment[];
   ai_review?: XhsAiReview; image_urls?: string[]; extra?: { image_urls?: string[]; comments_preview?: XhsComment[] };
   comments_synced_count?: number; comments_synced_at?: string;
+  content_fetched?: boolean; content_fetched_at?: string;
   followup_events?: { status: Followup; at: string; evidence?: XhsComment }[];
   comment_sync?: { state: string; post_ids: number[]; errors: string[] };
   run_id?: string; review_kind?: string;
   guidance?: { recommendation?: string; sentiment?: string; rule?: string; reason?: string; ai_review?: XhsAiReview };
 }
+export interface XhsKeyword { word: string; enabled: boolean; trusted: boolean; project: string; last_collected?: string }
 export interface XhsAccount { id: string; profile: string; name: string; project: string; enabled: boolean }
 export interface XhsCounts { total: number; negative: number; unhandled: number }
 export interface XhsBucket { start: string; end: string; count: number; negative: number }

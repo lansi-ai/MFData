@@ -1,10 +1,34 @@
 import { randomUUID } from 'crypto';
 import axios from 'axios';
-import { xhsAll, xhsGet, xhsRun } from './xhsStore';
+import { xhsAll, xhsBatch, xhsGet, xhsRun } from './xhsStore';
 import { collectWindow, fetchNoteContent, fetchNoteDetail, requestStop, resetStop, stopRequested } from './xhsCollector';
 import { beijingIso } from './xhsDates';
 
 type Row = Record<string, unknown>;
+
+interface CollectTerm {
+  group_id: number;
+  group_name: string;
+  word: string;
+  trusted: boolean;
+  since?: string;
+  until?: string;
+}
+
+interface CollectOptions {
+  mode: 'incremental' | 'backfill' | 'retry';
+  terms?: CollectTerm[];
+  sinceOverride?: string;
+  untilOverride?: string;
+  updateCursor: boolean;
+  retryOf?: string;
+  limit: number;
+  sort: string;
+}
+
+const collectState: { running: boolean; runId: string; snapshot: Record<string, unknown> | null } = {
+  running: false, runId: '', snapshot: null,
+};
 
 function json(value: unknown, fallback: unknown = {}): any {
   if (value === null || value === undefined || value === '') return fallback;
@@ -18,12 +42,33 @@ function iso(value: unknown): string | undefined {
   return value ? String(value).slice(0, 19).replace(' ', 'T') : undefined;
 }
 
+function toStamp(value: unknown): number {
+  if (!value) return NaN;
+  const text = String(value).trim().replace(' ', 'T');
+  const normalized = /[+-]\d\d:?\d\d$|Z$/i.test(text) ? text : `${text}+08:00`;
+  return Date.parse(normalized);
+}
+
+function pendingCount(): number {
+  return Number(xhsGet<Row>("select count(*) n from collection_candidates where verdict = 'pending'")?.n || 0);
+}
+
+function officialName(userId: string): string | undefined {
+  if (!userId) return undefined;
+  return xhsGet<Row>(
+    `select a.name from official_accounts a join monitor_groups g on g.id = a.group_id
+     where a.user_id = ? and a.enabled = 1 and g.enabled = 1`,
+    [userId], 'config',
+  )?.name as string | undefined;
+}
+
 function mapPost(row: Row): Row {
   const extra = json(row.extra);
   const groupIds = xhsAll<Row>('select group_id from post_groups where post_id = ?', [row.id]).map((item) => Number(item.group_id));
   const groups = groupIds.map((groupId) =>
     xhsGet<Row>('select name from monitor_groups where id = ?', [groupId], 'config')?.name,
   ).filter(Boolean) as string[];
+  const followup = xhsGet<Row>('select status, events from note_followups where post_id = ?', [row.id]);
   return {
     id: row.id,
     note_id: row.note_id,
@@ -40,59 +85,89 @@ function mapPost(row: Row): Row {
     keyword: row.keyword,
     projects: groups,
     sentiment: row.sentiment_label,
-    followup: xhsGet<Row>('select status from note_followups where post_id = ?', [row.id])?.status || 'pending',
+    followup: followup?.status || 'pending',
+    followup_events: json(followup?.events, []),
+    official: officialName(String(extra.user_id || '')),
     comments: row.comments || 0,
     comments_preview: extra.comments_preview || [],
     comments_synced_count: extra.comment_count_synced,
     comments_synced_at: extra.comments_synced_at,
+    content_fetched: Boolean(extra.content_fetched_at),
+    content_fetched_at: extra.content_fetched_at,
     ai_review: extra.ai_review,
     image_urls: extra.image_urls || [],
     extra: { image_urls: extra.image_urls || [], comments_preview: extra.comments_preview || [] },
   };
 }
 
+function counts(list: Row[]) {
+  const negative = list.filter((row) => row.sentiment_label === 'negative');
+  return {
+    total: list.length,
+    negative: negative.length,
+    unhandled: negative.filter((row) => (row.followup || 'pending') !== 'resolved').length,
+  };
+}
+
+function lastSuccess(): { finished_at: string } | undefined {
+  const rows = xhsAll<Row>('select snapshot from collection_runs order by started_at desc');
+  for (const row of rows) {
+    const snapshot = json(row.snapshot, {});
+    if ((snapshot.state === 'finished' || snapshot.state === 'partial') && snapshot.finished_at) {
+      return { finished_at: String(snapshot.finished_at) };
+    }
+  }
+  return undefined;
+}
+
 function dashboard(payload: Record<string, unknown>): unknown {
-  const hours = Number(payload.hours || 24);
+  const hours = Math.max(1, Number(payload.hours || 24));
+  const now = Date.now();
   const groups = xhsAll<Row>('select id, name from monitor_groups where enabled = 1 order by id', [], 'config');
   const projects = groups.map((group) => {
     const rows = xhsAll<Row>(
-      `select p.publish_at, p.sentiment_label, p.id from posts p
+      `select distinct p.id, p.publish_at, p.sentiment_label, coalesce(nf.status, 'pending') followup
+       from posts p
        left join post_groups pg on pg.post_id = p.id
-       where (pg.group_id = ? or p.keyword = ?) and p.publish_at >= datetime('now', ?)`,
-      [group.id, group.name, `-${hours} hours`],
+       left join note_followups nf on nf.post_id = p.id
+       where pg.group_id = ? or p.keyword = ?`,
+      [group.id, group.name],
     );
-    const counts = (list: Row[]) => ({
-      total: list.length,
-      negative: list.filter((row) => row.sentiment_label === 'negative').length,
-      unhandled: list.filter((row) => row.sentiment_label === 'negative').length,
-    });
+    const lifetime = counts(rows);
+    const recent = counts(rows.filter((row) => {
+      const stamp = toStamp(row.publish_at);
+      return Number.isFinite(stamp) && stamp >= now - hours * 3600000 && stamp <= now;
+    }));
     const buckets = 6;
-    const width = hours * 60 * 60 * 1000 / buckets;
-    const now = Date.now();
+    const width = hours * 3600000 / buckets;
     const trend = Array.from({ length: buckets }, (_, index) => {
-      const start = now - hours * 60 * 60 * 1000 + index * width;
+      const start = now - hours * 3600000 + index * width;
       const end = start + width;
       const inBucket = rows.filter((row) => {
-        const time = Date.parse(String(row.publish_at || '').replace(' ', 'T'));
-        return time >= start && time < end;
+        const stamp = toStamp(row.publish_at);
+        return stamp >= start && stamp < end;
       });
       return {
-        start: new Date(start).toISOString(), end: new Date(end).toISOString(),
+        start: beijingIso(start), end: beijingIso(end),
         count: inBucket.length,
         negative: inBucket.filter((row) => row.sentiment_label === 'negative').length,
       };
     });
-    return { name: group.name, recent: counts(rows), lifetime: counts(rows), trend };
+    return { name: group.name, recent, lifetime, trend };
   });
-  const latest = json(xhsGet<Row>('select snapshot from collection_runs order by started_at desc limit 1')?.snapshot, null);
-  const pending = xhsAll<Row>("select count(*) n from collection_candidates where verdict = 'pending'")[0]?.n || 0;
-  const priority = xhsGet<Row>(`select * from posts where sentiment_label = 'negative' order by publish_at desc limit 1`);
+  const latestRow = xhsGet<Row>('select snapshot from collection_runs order by started_at desc limit 1');
+  const priorityRow = xhsAll<Row>(
+    `select p.* from posts p left join note_followups nf on nf.post_id = p.id
+     where p.sentiment_label = 'negative' and coalesce(nf.status, 'pending') != 'resolved'
+     order by p.publish_at desc limit 1`,
+  )[0];
   return {
     projects,
-    latest: latest || undefined,
-    running: false,
-    pending: Number(pending),
-    priority: priority ? mapPost(priority) : undefined,
+    latest: latestRow ? json(latestRow.snapshot, null) : undefined,
+    running: collectState.running,
+    pending: pendingCount(),
+    last_success: lastSuccess(),
+    priority: priorityRow ? mapPost(priorityRow) : undefined,
   };
 }
 
@@ -107,10 +182,33 @@ function notes(payload: Record<string, unknown>): unknown {
     conditions.push('id in (select post_id from post_groups where group_id = ?)');
     params.push(group?.id ?? -1);
   }
+  if (payload.q) {
+    const text = `%${String(payload.q).trim()}%`;
+    conditions.push('(title like ? or content like ? or author like ?)');
+    params.push(text, text, text);
+  }
   const where = conditions.length ? `where ${conditions.join(' and ')}` : '';
-  const total = Number(xhsGet<Row>(`select count(*) n from posts ${where}`, params)?.n || 0);
-  const rows = xhsAll<Row>(`select * from posts ${where} order by publish_at desc, id desc limit ? offset ?`, [...params, limit, offset]);
-  return { total, items: rows.map(mapPost) };
+  let rows = xhsAll<Row>(`select * from posts ${where} order by publish_at desc, id desc`, params);
+  const now = Date.now();
+  const hours = Number(payload.hours || 0);
+  if (hours > 0) rows = rows.filter((row) => {
+    const stamp = toStamp(row.publish_at);
+    return Number.isFinite(stamp) && stamp >= now - hours * 3600000 && stamp <= now;
+  });
+  if (payload.since) rows = rows.filter((row) => toStamp(row.publish_at) >= toStamp(payload.since));
+  if (payload.until) rows = rows.filter((row) => toStamp(row.publish_at) < toStamp(payload.until));
+  if (payload.followup) {
+    rows = rows.filter((row) => (xhsGet<Row>('select status from note_followups where post_id = ?', [row.id])?.status || 'pending') === payload.followup);
+  }
+  if (payload.official === true || payload.official === 'true') {
+    const ids = new Set(xhsAll<Row>(
+      `select a.user_id from official_accounts a join monitor_groups g on g.id = a.group_id
+       where a.enabled = 1 and g.enabled = 1`,
+      [], 'config',
+    ).map((row) => String(row.user_id)));
+    rows = rows.filter((row) => ids.has(String(json(row.extra).user_id || '')));
+  }
+  return { total: rows.length, items: rows.slice(offset, offset + limit).map(mapPost) };
 }
 
 function review(payload: Record<string, unknown>): unknown {
@@ -124,19 +222,23 @@ function review(payload: Record<string, unknown>): unknown {
     conditions.push('c.group_id = ?');
     params.push(group?.id ?? -1);
   }
-  if (payload.run_id) {
-    conditions.push('c.run_id = ?');
-    params.push(payload.run_id);
-  }
+  if (payload.run_id) { conditions.push('c.run_id = ?'); params.push(payload.run_id); }
   const where = conditions.join(' and ');
-  const total = Number(xhsGet<Row>(`select count(*) n from collection_candidates c where ${where}`, params)?.n || 0);
-  const rows = xhsAll<Row>(
+  let rows = xhsAll<Row>(
     `select c.*, r.started_at run_started from collection_candidates c
      left join collection_runs r on r.id = c.run_id
-     where ${where} order by r.started_at, c.id limit ? offset ?`,
-    [...params, limit, offset],
+     where ${where} order by r.started_at, c.id`,
+    params,
   );
-  const items = rows.map((row) => {
+  if (payload.content_status === 'fetched' || payload.content_status === 'unfetched') {
+    const fetched = payload.content_status === 'fetched';
+    rows = rows.filter((row) => {
+      const data = json(row.payload);
+      const guidance = json(row.guidance);
+      return Boolean(data.extra?.content_fetched_at || guidance.ai_review?.original) === fetched;
+    });
+  }
+  const items = rows.slice(offset, offset + limit).map((row) => {
     const data = json(row.payload);
     const guidance = json(row.guidance);
     return {
@@ -149,6 +251,7 @@ function review(payload: Record<string, unknown>): unknown {
       sentiment: guidance.sentiment,
       guidance,
       ai_review: guidance.ai_review,
+      content_fetched: Boolean(data.extra?.content_fetched_at || guidance.ai_review?.original),
       projects: row.group_id ? [xhsGet<Row>('select name from monitor_groups where id = ?', [row.group_id], 'config')?.name].filter(Boolean) : [],
       publish_date: data.extra?.publish_date,
       publish_time_end: data.extra?.publish_time_end,
@@ -156,47 +259,50 @@ function review(payload: Record<string, unknown>): unknown {
       collected_at: iso(row.run_started),
     };
   });
-  return { total, items };
+  return { total: rows.length, items };
 }
 
 function history(payload: Record<string, unknown>): unknown {
   const limit = Math.min(Number(payload.limit || 50), 100);
-  const rows = xhsAll<Row>('select id, snapshot from collection_runs order by started_at desc limit ?', [limit]);
-  return { items: rows.map((row) => ({ id: row.id, ...json(row.snapshot) })) };
+  const offset = Math.max(Number(payload.offset || 0), 0);
+  const total = Number(xhsGet<Row>('select count(*) n from collection_runs')?.n || 0);
+  const rows = xhsAll<Row>(
+    'select id, snapshot from collection_runs order by started_at desc limit ? offset ?', [limit, offset],
+  );
+  return { total, items: rows.map((row) => ({ id: row.id, ...json(row.snapshot) })) };
 }
 
 function run(payload: Record<string, unknown>): unknown {
   const id = String(payload.runId || '');
   const row = xhsGet<Row>('select snapshot from collection_runs where id = ?', [id]);
   if (!row) throw new Error('采集记录不存在');
-  return json(row.snapshot);
-}
-
-function projectOf(word: string): string {
-  if (word.includes('鹅创营')) return '鹅创营';
-  if (word.includes('空间站')) return '未来信号空间站';
-  return word.split(/\s+/)[0] || word;
+  const snapshot = json(row.snapshot, {});
+  if (collectState.running && collectState.runId === id && collectState.snapshot) {
+    return { ...snapshot, ...collectState.snapshot };
+  }
+  return snapshot;
 }
 
 function keywords(): unknown {
   const rows = xhsAll<Row>(
-    `select w.word, w.enabled, w.trusted from group_keywords w
+    `select g.id group_id, g.name project, w.word, w.enabled, w.trusted from group_keywords w
      join monitor_groups g on g.id = w.group_id
      where g.enabled = 1 and w.kind != 'exclude' order by g.id, w.id`,
     [], 'config',
   );
-  const merged: Record<string, boolean> = {};
-  const trustedMap: Record<string, boolean> = {};
-  for (const row of rows) {
-    const word = String(row.word || '').trim();
-    if (!word) continue;
-    merged[word] = (merged[word] || false) || Boolean(row.enabled);
-    trustedMap[word] = row.trusted === undefined || row.trusted === null ? true : Boolean(row.trusted);
-  }
   return {
-    items: Object.entries(merged).map(([word, enabled]) => ({
-      word, enabled, trusted: trustedMap[word] ?? true, project: projectOf(word),
-    })),
+    items: rows.map((row) => {
+      const word = String(row.word || '').trim();
+      const cursor = xhsGet<Row>('select publish_at from collection_cursors where scope = ? and term = ?',
+        [`group:${row.group_id}`, word]);
+      return {
+        word,
+        enabled: Boolean(row.enabled),
+        trusted: row.trusted === undefined || row.trusted === null ? true : Boolean(row.trusted),
+        project: String(row.project || ''),
+        last_collected: cursor ? iso(cursor.publish_at) : undefined,
+      };
+    }),
   };
 }
 
@@ -214,96 +320,146 @@ function detail(payload: Record<string, unknown>): unknown {
   return mapPost(row);
 }
 
-export async function localCollect(payload: Record<string, unknown>): Promise<{ id: string }> {
-  resetStop();
-  const runId = randomUUID().replace(/-/g, '');
-  const now = new Date();
-  const startIso = beijingIso(now);
-  const backfill = payload.mode === 'backfill';
-  const days = backfill ? Number(payload.days || 7) : 1;
-  const sinceIso = beijingIso(now.getTime() - days * 86400000);
-  const limit = Math.min(Number(payload.limit || 30), 100);
-  const rawLimit = Math.max(limit * 3, 60);
+function persistSnapshot(): void {
+  if (!collectState.snapshot || !collectState.runId) return;
+  xhsRun('update collection_runs set snapshot = ? where id = ?',
+    [JSON.stringify(collectState.snapshot), collectState.runId]);
+}
 
-  const keywordRows = xhsAll<Row>(
+function refreshSnapshot(): void {
+  if (!collectState.snapshot) return;
+  collectState.snapshot.pending = pendingCount();
+  persistSnapshot();
+}
+
+function buildTerms(): CollectTerm[] {
+  const rows = xhsAll<Row>(
     `select g.id group_id, g.name group_name, w.word, w.trusted from group_keywords w
      join monitor_groups g on g.id = w.group_id
      where g.enabled = 1 and w.enabled = 1 and w.kind != 'exclude' order by g.id, w.id`,
     [], 'config',
   );
-  const terms: { group_id: number; group_name: string; word: string; trusted: boolean }[] = [];
-  const seenTerms = new Set<string>();
-  for (const row of keywordRows) {
+  const terms: CollectTerm[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
     const key = `${row.group_id}:${row.word}`;
-    if (seenTerms.has(key)) continue;
-    seenTerms.add(key);
+    if (seen.has(key)) continue;
+    seen.add(key);
     terms.push({
       group_id: Number(row.group_id), group_name: String(row.group_name), word: String(row.word),
       trusted: row.trusted === undefined || row.trusted === null ? true : Boolean(row.trusted),
     });
   }
+  return terms;
+}
 
-  const coverage: { project: string; term: string; since: string; until: string; state: string; reason?: string }[] = terms.map((term) => ({
-    project: term.group_name, term: term.word, since: sinceIso, until: startIso, state: 'pending',
+function startCollect(options: CollectOptions): { id: string } {
+  if (collectState.running) throw new Error('已有采集正在进行，请等待结束或点击停止');
+  const terms = options.terms?.length ? options.terms : buildTerms();
+  const runId = randomUUID().replace(/-/g, '');
+  const now = new Date();
+  const startIso = beijingIso(now);
+  const defaultSince = options.sinceOverride || beijingIso(now.getTime() - 86400000);
+  const untilIso = options.untilOverride || startIso;
+  const coverage = terms.map((term) => ({
+    project: term.group_name, term: term.word,
+    since: term.since || defaultSince, until: term.until || untilIso, state: 'pending',
   }));
   const snapshot: Record<string, unknown> = {
-    id: runId, state: 'running', phase: 'collecting', started_at: startIso, range: '本机采集',
-    trigger: 'manual', since: sinceIso, until: startIso, coverage, candidates: 0, new_candidates: 0, errors: [],
+    id: runId, state: 'running', phase: 'collecting', started_at: startIso,
+    range: options.mode === 'backfill' ? '补采' : options.mode === 'retry' ? '重试补采' : '手动增量',
+    trigger: options.mode, since: defaultSince, until: untilIso, coverage,
+    candidates: 0, direct: 0, new_candidates: 0, pending: pendingCount(),
+    collected: 0, total: terms.length, errors: [], warnings: [],
+    ...(options.retryOf ? { retry_of: options.retryOf } : {}),
   };
-  xhsRun('insert into collection_runs (id, started_at, snapshot) values (?, ?, ?)', [runId, startIso, JSON.stringify(snapshot)]);
+  xhsRun('insert into collection_runs (id, started_at, snapshot) values (?, ?, ?)',
+    [runId, startIso, JSON.stringify(snapshot)]);
+  collectState.running = true;
+  collectState.runId = runId;
+  collectState.snapshot = snapshot;
+  setImmediate(() => {
+    void runCollect(options, runId, terms, new Date())
+      .catch((error: any) => {
+        const errors = (snapshot.errors as string[] | undefined) || [];
+        errors.push(error?.message || String(error));
+        snapshot.errors = errors;
+        snapshot.state = 'failed';
+        snapshot.phase = 'review';
+      })
+      .finally(() => {
+        collectState.running = false;
+        snapshot.finished_at = beijingIso();
+        snapshot.pending = pendingCount();
+        persistSnapshot();
+      });
+  });
+  return { id: runId };
+}
 
+async function runCollect(
+  options: CollectOptions, runId: string, terms: CollectTerm[], now: Date,
+): Promise<void> {
+  const snapshot = collectState.snapshot;
+  if (!snapshot) return;
+  const rawLimit = Math.max(options.limit * 3, 60);
+  const errors: string[] = snapshot.errors as string[] || [];
+  const warnings: string[] = snapshot.warnings as string[] || [];
   let candidates = 0;
-  const errors: string[] = [];
-  const skipped: string[] = [];
-  for (const term of terms) {
+  let direct = 0;
+
+  for (let index = 0; index < terms.length; index += 1) {
+    const term = terms[index];
     if (stopRequested()) {
-      const pending = coverage.find((item) => item.term === term.word && item.project === term.group_name && item.state === 'pending');
-      if (pending) pending.state = 'interrupted';
-      continue;
+      for (const item of (snapshot.coverage as Row[] || [])) {
+        if (item.state === 'pending') { item.state = 'interrupted'; item.reason = '用户已停止采集'; }
+      }
+      break;
     }
+    const scope = `group:${term.group_id}`;
+    const cursor = xhsGet<Row>('select publish_at from collection_cursors where scope = ? and term = ?', [scope, term.word]);
+    const termSince = term.since
+      ? new Date(toStamp(term.since))
+      : cursor?.publish_at
+        ? new Date(toStamp(cursor.publish_at) - 60 * 60000)
+        : new Date(now.getTime() - 86400000);
+    const termUntil = term.until ? new Date(toStamp(term.until)) : now;
+    const termSinceIso = beijingIso(termSince);
+    const entry = (snapshot.coverage as Row[] || []).find((item) =>
+      item.term === term.word && item.project === term.group_name);
+    if (entry) { entry.since = termSinceIso; entry.until = beijingIso(termUntil); }
+    snapshot.phase = 'collecting';
+    snapshot.target = `${term.group_name} · ${term.word}`;
+    snapshot.collected = index;
+    snapshot.total = terms.length;
+    refreshSnapshot();
+
     try {
-      const scope = `group:${term.group_id}`;
-      const cursor = xhsGet<Row>('select publish_at from collection_cursors where scope = ? and term = ?', [scope, term.word]);
-      const termSince = backfill
-        ? new Date(now.getTime() - days * 86400000)
-        : cursor?.publish_at
-          ? new Date(Date.parse(String(cursor.publish_at)) - 60 * 60000)
-          : new Date(now.getTime() - 86400000);
-      const termSinceIso = beijingIso(termSince);
-      const entryForRange = coverage.find((item) => item.term === term.word && item.project === term.group_name);
-      if (entryForRange) entryForRange.since = termSinceIso;
-      const rules = xhsAll<Row>('select word, kind, enabled from group_keywords where group_id = ?', [term.group_id], 'config');
+      const rules = xhsAll<Row>('select word, kind, enabled from group_keywords where group_id = ?',
+        [term.group_id], 'config');
       const coreWords = rules.filter((row) => row.kind === 'core' && row.enabled).map((row) => String(row.word).trim()).filter(Boolean);
       const searchWords = rules.filter((row) => row.kind === 'query' && row.enabled).map((row) => String(row.word).trim()).filter(Boolean);
       const excludeWords = rules.filter((row) => row.kind === 'exclude' && row.enabled).map((row) => String(row.word).trim()).filter(Boolean);
-      const matches = (post: { title: string; content: string; author: string }, trusted: boolean): boolean => {
+      const relevant = (post: { title: string; content: string; author: string }): boolean => {
         const text = `${post.title} ${post.content} ${post.author}`;
         if (excludeWords.some((word) => text.includes(word))) return false;
-        if (trusted) return true;
+        if (term.trusted) return true;
         return coreWords.some((word) => text.includes(word)) || searchWords.some((word) => text.includes(word));
       };
 
-      const result = await collectWindow(term.word, termSince, rawLimit);
+      const result = await collectWindow(term.word, termSince, rawLimit, 9222, options.sort);
+      let termCount = 0;
       for (const post of result.posts) {
-        if (candidates >= limit) break;
-        if (!matches(post, term.trusted)) {
-          if (!term.trusted) {
-            try {
-              const detail = await fetchNoteContent(post.url);
-              post.title = detail.title || post.title;
-              post.content = detail.content || post.content;
-            } catch { /* 详情读取失败时按搜索卡片判断 */ }
-          }
-          if (!matches(post, term.trusted)) {
-            const reason = `跳过 ${post.note_id} ${post.title.slice(0, 20)}：${term.trusted ? '命中排除词' : '搜索结果不可信，未命中关键词'}`;
-            skipped.push(reason); console.log('[xhs]', reason);
-            continue;
-          }
+        if (termCount >= options.limit) break;
+        if (!relevant(post)) {
+          const reason = `跳过 ${post.note_id} ${post.title.slice(0, 20)}：未命中关键词或命中排除词`;
+          warnings.push(reason); console.log('[xhs]', reason);
+          continue;
         }
-        const published = Date.parse(String(post.extra.publish_time_end || post.publish_at || ''));
-        if (Number.isFinite(published) && (published < termSince.getTime() || published > now.getTime())) {
-          const reason = `跳过 ${post.note_id} ${post.title.slice(0, 20)}：发布时间 ${beijingIso(published)} 超出范围 ${termSinceIso} ~ ${startIso}`;
-          skipped.push(reason); console.log('[xhs]', reason);
+        const published = toStamp(post.extra.publish_time_end || post.publish_at);
+        if (Number.isFinite(published) && (published < termSince.getTime() || published > termUntil.getTime())) {
+          const reason = `跳过 ${post.note_id} ${post.title.slice(0, 20)}：发布时间 ${beijingIso(published)} 超出范围 ${termSinceIso} ~ ${beijingIso(termUntil)}`;
+          warnings.push(reason); console.log('[xhs]', reason);
           continue;
         }
         const payload = {
@@ -313,27 +469,47 @@ export async function localCollect(payload: Record<string, unknown>): Promise<{ 
           extra: post.extra,
         };
         const guidance = {
-          recommendation: 'uncertain', sentiment: 'neutral', score: 0,
-          source: 'rules', reason: '本机采集，待人工/AI 复核', tags: [],
+          recommendation: relevant(post) ? 'keep' : 'uncertain', sentiment: 'neutral', score: 0,
+          source: 'rules', reason: '本机采集，按卡片标题分流', tags: [],
         };
-        xhsRun(
-          `insert into collection_candidates
-             (run_id, scope, note_id, group_id, keyword, payload, guidance, verdict)
-           values (?, ?, ?, ?, ?, ?, ?, 'pending')
-           on conflict(scope, note_id) do nothing`,
-          [runId, `group:${term.group_id}`, post.note_id, term.group_id, term.word, JSON.stringify(payload), JSON.stringify(guidance)],
+        const existing = xhsGet<Row>(
+          'select id, verdict from collection_candidates where scope = ? and note_id = ?', [scope, post.note_id],
         );
-        candidates += 1;
-        console.log('[xhs] 入库', post.note_id, post.title.slice(0, 24));
+        if (existing) { termCount += 1; continue; }
+        xhsBatch(() => {
+          if (term.trusted || relevant(post)) {
+            const postId = ensurePost(payload, term.group_id, 'neutral', 0, payload.extra);
+            if (postId) {
+              xhsRun(
+                `insert into collection_candidates
+                   (run_id, scope, note_id, group_id, keyword, payload, guidance, verdict, post_id)
+                 values (?, ?, ?, ?, ?, ?, ?, 'kept', ?)`,
+                [runId, scope, post.note_id, term.group_id, term.word,
+                  JSON.stringify(payload), JSON.stringify(guidance), postId],
+              );
+              direct += 1;
+            }
+          } else {
+            xhsRun(
+              `insert into collection_candidates
+                 (run_id, scope, note_id, group_id, keyword, payload, guidance, verdict)
+               values (?, ?, ?, ?, ?, ?, ?, 'pending')`,
+              [runId, scope, post.note_id, term.group_id, term.word, JSON.stringify(payload), JSON.stringify(guidance)],
+            );
+            candidates += 1;
+          }
+        });
+        termCount += 1;
+        console.log('[xhs] 采集入库', post.note_id, post.title.slice(0, 24));
       }
-      const entry = coverage.find((item) => item.term === term.word && item.project === term.group_name);
       if (entry) {
         entry.state = result.covered ? 'covered' : 'partial';
         entry.reason = result.reason || '';
+        entry.checkpoint = termSinceIso;
       }
-      if (result.covered) {
+      if (result.covered && options.updateCursor) {
         const times = result.posts
-          .map((post) => Date.parse(String(post.extra.publish_time_end || '')))
+          .map((post) => toStamp(post.extra.publish_time_end))
           .filter((value) => Number.isFinite(value))
           .sort((a, b) => b - a);
         if (times.length) {
@@ -346,41 +522,150 @@ export async function localCollect(payload: Record<string, unknown>): Promise<{ 
       }
     } catch (error: any) {
       errors.push(`${term.word}: ${error?.message || String(error)}`);
-      const entry = coverage.find((item) => item.term === term.word && item.project === term.group_name);
       if (entry) { entry.state = 'failed'; entry.reason = error?.message || String(error); }
     }
+    snapshot.collected = index + 1;
+    snapshot.candidates = candidates;
+    snapshot.direct = direct;
+    snapshot.new_candidates = candidates;
+    refreshSnapshot();
   }
-
-  const finalState = errors.length ? 'partial' : 'finished';
-  const finished = beijingIso();
-  Object.assign(snapshot, {
-    state: finalState, phase: 'review', finished_at: finished,
-    coverage, candidates, new_candidates: candidates, errors, warnings: skipped,
-  });
-  xhsRun('update collection_runs set snapshot = ? where id = ?', [JSON.stringify(snapshot), runId]);
-  return { id: runId };
+  snapshot.state = errors.length ? 'partial' : 'finished';
+  snapshot.phase = 'review';
+  snapshot.target = '';
+  snapshot.candidates = candidates;
+  snapshot.direct = direct;
+  snapshot.new_candidates = candidates;
+  snapshot.errors = errors;
+  snapshot.warnings = warnings;
+  snapshot.pending = pendingCount();
 }
 
-export function localSaveKeywords(items: { word: string; enabled: boolean; trusted?: boolean }[]): void {
-  let group = xhsGet<Row>("select id from monitor_groups where name = '默认监控'", [], 'config');
-  if (!group) {
+export async function localCollect(payload: Record<string, unknown>): Promise<{ id: string }> {
+  resetStop();
+  const mode = payload.mode === 'backfill' ? 'backfill' : 'incremental';
+  const from = String(payload.start_date || '').trim();
+  const to = String(payload.end_date || '').trim();
+  const sinceOverride = mode === 'backfill' && from ? `${from}T00:00:00` : undefined;
+  const untilOverride = mode === 'backfill' && to ? `${to}T23:59:59` : undefined;
+  return startCollect({
+    mode,
+    sinceOverride,
+    untilOverride,
+    updateCursor: mode !== 'backfill',
+    limit: Math.min(Math.max(Number(payload.limit || 30), 1), 100),
+    sort: String(payload.sort || 'time_descending'),
+  });
+}
+
+function ensurePost(data: Row, groupId: number, label: string, score: number, extra: Row): number | null {
+  const noteId = String(data.note_id || '');
+  if (!noteId) return null;
+  let post = xhsGet<Row>('select id from posts where note_id = ?', [noteId]);
+  if (!post) {
     xhsRun(
-      `insert into monitor_groups (name, description, enabled, mode, priority, created_at, updated_at)
-       values ('默认监控', '', 1, 'exact', 'P1', datetime('now'), datetime('now'))`,
-      [], 'config',
+      `insert into posts
+         (note_id, keyword, title, content, author, url, publish_at, collected_at, likes, comments,
+          collects, shares, source, sentiment_label, sentiment_score, extra)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [noteId, String(data.keyword || ''), String(data.title || ''), String(data.content || ''),
+        String(data.author || ''), String(data.url || ''), String(data.publish_at || beijingIso()), beijingIso(),
+        Number(data.likes || 0), Number(data.comments || 0), Number(data.collects || 0), Number(data.shares || 0),
+        String(data.source || 'xhs_cdp'), label, score, JSON.stringify(extra)],
     );
-    group = xhsGet<Row>("select id from monitor_groups where name = '默认监控'", [], 'config');
+    post = xhsGet<Row>('select id from posts where note_id = ?', [noteId]);
   }
-  const groupId = Number(group?.id);
-  xhsRun('update monitor_groups set enabled = 0 where id != ?', [groupId], 'config');
-  xhsRun('update monitor_groups set enabled = 1 where id = ?', [groupId], 'config');
-  xhsRun('delete from group_keywords where group_id = ?', [groupId], 'config');
+  const postId = post?.id;
+  if (postId && groupId) {
+    xhsRun('insert into post_groups (post_id, group_id) values (?, ?) on conflict(post_id, group_id) do nothing',
+      [postId, groupId]);
+  }
+  return postId ? Number(postId) : null;
+}
+
+export function localSaveKeywords(items: { word: string; enabled: boolean; trusted?: boolean; project?: string }[]): void {
+  const byProject = new Map<string, typeof items>();
   for (const item of items) {
-    const word = String(item.word || '').trim();
-    if (!word) continue;
-    xhsRun("insert into group_keywords (group_id, word, kind, enabled, trusted) values (?, ?, 'core', ?, ?)",
-      [groupId, word, item.enabled ? 1 : 0, item.trusted === false ? 0 : 1], 'config');
+    const project = String(item.project || '').trim() || '默认监控';
+    const list = byProject.get(project) || [];
+    list.push(item);
+    byProject.set(project, list);
   }
+  xhsBatch(() => {
+    const keepGroups: number[] = [];
+    for (const [name, list] of byProject) {
+      let group = xhsGet<Row>('select id from monitor_groups where name = ?', [name], 'config');
+      if (!group) {
+        xhsRun(
+          `insert into monitor_groups (name, description, enabled, mode, priority, created_at, updated_at)
+           values (?, '', 1, 'exact', 'P1', datetime('now'), datetime('now'))`,
+          [name], 'config',
+        );
+        group = xhsGet<Row>('select id from monitor_groups where name = ?', [name], 'config');
+      }
+      const groupId = Number(group?.id);
+      keepGroups.push(groupId);
+      xhsRun('update monitor_groups set enabled = 1, updated_at = datetime(\'now\') where id = ?', [groupId], 'config');
+      xhsRun("delete from group_keywords where group_id = ? and kind != 'exclude'", [groupId], 'config');
+      for (const item of list) {
+        const word = String(item.word || '').trim();
+        if (!word) continue;
+        xhsRun(
+          "insert into group_keywords (group_id, word, kind, enabled, trusted) values (?, ?, ?, ?, ?)",
+          [groupId, word, word === name ? 'core' : 'query', item.enabled ? 1 : 0, item.trusted === false ? 0 : 1],
+          'config',
+        );
+      }
+    }
+    for (const group of xhsAll<Row>('select id from monitor_groups', [], 'config')) {
+      if (!keepGroups.includes(Number(group.id))) {
+        xhsRun('update monitor_groups set enabled = 0 where id = ?', [group.id], 'config');
+      }
+    }
+  });
+}
+
+export async function localFetchContent(id: unknown, kind = 'candidate'): Promise<Row> {
+  const table = kind === 'post' ? 'posts' : 'collection_candidates';
+  const row = xhsGet<Row>(`select * from ${table} where id = ?`, [id]);
+  if (!row) throw new Error('笔记不存在');
+  const data = kind === 'post' ? { extra: json(row.extra) } : json(row.payload);
+  const url = String(data.url || '');
+  if (!url) throw new Error('笔记缺少原帖链接');
+  const detail = await fetchNoteDetail(url);
+  const extra = { ...(json(data.extra) || {}) };
+  extra.content_fetched_at = beijingIso();
+  extra.comments_preview = detail.comments.slice(0, 20);
+  extra.comment_count_synced = detail.comments.length;
+  extra.comments_synced_at = extra.content_fetched_at;
+  extra.image_urls = detail.images;
+  if (detail.title) data.title = detail.title;
+  if (detail.content) data.content = detail.content;
+  data.extra = extra;
+  xhsBatch(() => {
+    if (kind === 'post') {
+      xhsRun('update posts set title = ?, content = ?, comments = ?, extra = ? where id = ?', [
+        String(data.title || row.title || ''), String(data.content || row.content || ''),
+        Math.max(Number(row.comments || 0), detail.comment_count), JSON.stringify(extra), id,
+      ]);
+    } else {
+      const guidance = json(row.guidance);
+      xhsRun('update collection_candidates set payload = ?, guidance = ? where id = ?', [
+        JSON.stringify(data), JSON.stringify(guidance), id,
+      ]);
+    }
+  });
+  return { id: Number(id), title: String(data.title || ''), content: String(data.content || ''),
+    images: detail.images, comments: detail.comments.length, content_fetched: true };
+}
+
+export async function localBatchFetchContent(ids: number[], kind = 'candidate'): Promise<{ items: Row[] }> {
+  const items: Row[] = [];
+  for (const id of ids) {
+    try { items.push(await localFetchContent(id, kind)); }
+    catch (error: any) { items.push({ id, error: error?.message || String(error) }); }
+  }
+  return { items };
 }
 
 export interface LlmConfig { apiKey?: string; baseUrl?: string; model?: string }
@@ -390,22 +675,24 @@ let aiJob: Record<string, unknown> = { state: 'idle', total: 0, done: 0 };
 async function chatJson(cfg: LlmConfig, system: string, user: string): Promise<any | null> {
   const base = String(cfg.baseUrl || 'https://api.deepseek.com').replace(/\/$/, '');
   const url = base.endsWith('/v1') ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
-  try {
-    const response = await axios.post(url, {
-      model: cfg.model || 'deepseek-chat',
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      temperature: 0.1,
-      response_format: { type: 'json_object' },
-    }, {
-      headers: { Authorization: `Bearer ${cfg.apiKey || ''}` },
-      timeout: 60000,
-      proxy: false,
-    });
-    return JSON.parse(response.data.choices?.[0]?.message?.content || '{}');
-  } catch (error: any) {
-    console.error('[xhs] 模型调用失败', error?.message || String(error), error?.response?.status || '');
-    return null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await axios.post(url, {
+        model: cfg.model || 'deepseek-chat',
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+      }, {
+        headers: { Authorization: `Bearer ${cfg.apiKey || ''}` },
+        timeout: 60000,
+        proxy: false,
+      });
+      return JSON.parse(response.data.choices?.[0]?.message?.content || '{}');
+    } catch (error: any) {
+      console.error('[xhs] 模型调用失败', error?.message || String(error), error?.response?.status || '');
+    }
   }
+  return null;
 }
 
 export async function localSyncComments(postId: unknown, _cfg: LlmConfig): Promise<{ accepted: boolean; comments: number }> {
@@ -415,9 +702,12 @@ export async function localSyncComments(postId: unknown, _cfg: LlmConfig): Promi
   if (!url) throw new Error('笔记缺少原帖链接');
   const parsed = await fetchNoteDetail(url);
   const extra = json(post.extra);
-  extra.comments_preview = parsed.comments.slice(0, 20);
+  extra.comments_preview = parsed.comments.map((comment) => ({
+    ...comment, official: officialName(comment.user_id) || undefined,
+  }));
   extra.comment_count_synced = parsed.comments.length;
   extra.comments_synced_at = beijingIso();
+  extra.content_fetched_at = beijingIso();
   xhsRun('update posts set comments = ?, extra = ? where id = ?', [
     Math.max(Number(post.comments || 0), parsed.comment_count), JSON.stringify(extra), postId,
   ]);
@@ -427,89 +717,111 @@ export async function localSyncComments(postId: unknown, _cfg: LlmConfig): Promi
 export function localAiStart(ids: number[], cfg: LlmConfig): Record<string, unknown> {
   resetStop();
   const jobId = randomUUID().replace(/-/g, '');
-  console.log('[xhs] AI 复核启动', JSON.stringify(ids), cfg.model || '默认模型');
   aiJob = { id: jobId, state: 'running', total: ids.length, done: 0, items: [], candidate_ids: ids, phase: '开始' };
   setImmediate(() => { void runAi(jobId, ids, cfg); });
   return { id: jobId, candidate_ids: ids };
 }
 
+async function reviewOne(id: number, cfg: LlmConfig): Promise<Record<string, unknown>> {
+  const row = xhsGet<Row>('select * from collection_candidates where id = ?', [id]);
+  if (!row) return { id, title: '', state: 'failed', reason: '候选不存在' };
+  const data = json(row.payload);
+  const guidance = json(row.guidance);
+  const parsed = await fetchNoteDetail(String(data.url || ''));
+  const terms = xhsAll<Row>(
+    `select w.word from group_keywords w join monitor_groups g on g.id = w.group_id
+     where g.id = ? and w.enabled = 1`,
+    [row.group_id], 'config',
+  ).map((item) => item.word).join('、');
+  const system = '你是小红书舆情复核助手。只输出 JSON：{"recommendation":"keep|noise|uncertain","sentiment":"positive|neutral|negative","reason":"简短理由","tags":[]}';
+  const user = `项目关键词：${terms}\n标题：${data.title || parsed.title}\n正文：${data.content || parsed.content}\n评论：${parsed.comments.slice(0, 10).map((item) => item.content).join(' / ')}`;
+  const result = await chatJson(cfg, system, user);
+  const review = {
+    state: result ? 'finished' : 'failed',
+    recommendation: result?.recommendation || guidance.recommendation || 'uncertain',
+    sentiment: result?.sentiment || guidance.sentiment || 'neutral',
+    original: Boolean(parsed.title || parsed.content),
+    images: parsed.images.length,
+    comments: parsed.comments.length,
+    comments_synced: parsed.comments.length > 0,
+    comment_limit: 20,
+    comment_total: parsed.comment_count,
+    previous_sentiment: guidance.sentiment || 'neutral',
+    reason: result?.reason || '',
+    at: beijingIso(),
+    warnings: result ? [] : ['模型未返回可用结果'],
+  };
+  const extra = { ...(json(data.extra) || {}) };
+  if (parsed.title) data.title = parsed.title;
+  if (parsed.content) data.content = parsed.content;
+  extra.comments_preview = parsed.comments.slice(0, 20);
+  extra.image_urls = parsed.images;
+  extra.content_fetched_at = beijingIso();
+  data.extra = extra;
+  const nextGuidance = result
+    ? { ...guidance, recommendation: review.recommendation, sentiment: review.sentiment,
+        reason: review.reason, tags: result.tags || [], ai_review: review }
+    : { ...guidance, ai_review: review };
+  xhsBatch(() => {
+    xhsRun('update collection_candidates set payload = ?, guidance = ? where id = ?',
+      [JSON.stringify(data), JSON.stringify(nextGuidance), id]);
+  });
+  return { id, title: String(data.title || ''), state: review.state, reason: review.reason };
+}
+
 async function runAi(jobId: string, ids: number[], cfg: LlmConfig): Promise<void> {
   const items: Record<string, unknown>[] = [];
-  for (const id of ids) {
-    if (stopRequested()) { console.log('[xhs] AI 复核被停止标志中断'); break; }
-    aiJob = { ...aiJob, phase: `复核 #${id}`, current: { id } };
-    try {
-      const row = xhsGet<Row>('select * from collection_candidates where id = ?', [id]);
-      if (!row) continue;
-      const data = json(row.payload);
-      const guidance = json(row.guidance);
-      const parsed = await fetchNoteDetail(String(data.url || ''));
-      console.log('[xhs] AI 复核详情', id, '标题长度', parsed.title.length, '正文长度', parsed.content.length, '评论', parsed.comments.length);
-      const terms = xhsAll<Row>(
-        `select w.word from group_keywords w join monitor_groups g on g.id = w.group_id
-         where g.id = ? and w.enabled = 1`,
-        [row.group_id], 'config',
-      ).map((item) => item.word).join('、');
-      const system = '你是小红书舆情复核助手。只输出 JSON：{"recommendation":"keep|noise|uncertain","sentiment":"positive|neutral|negative","reason":"简短理由","tags":[]}';
-      const user = `项目关键词：${terms}\n标题：${data.title || parsed.title}\n正文：${data.content || parsed.content}\n评论：${parsed.comments.slice(0, 10).map((item) => item.content).join(' / ')}`;
-      const result = await chatJson(cfg, system, user);
-      console.log('[xhs] AI 复核模型结果', id, result ? JSON.stringify(result).slice(0, 120) : 'null');
-      const review = {
-        state: result ? 'finished' : 'failed',
-        original: Boolean(parsed.title || parsed.content),
-        images: parsed.images.length,
-        comments: parsed.comments.length,
-        comments_synced: parsed.comments.length > 0,
-        comment_limit: 20,
-        comment_total: parsed.comment_count,
-        previous_sentiment: guidance.sentiment || 'neutral',
-        reason: result?.reason || '',
-        at: beijingIso(),
-        warnings: result ? [] : ['模型未返回可用结果'],
-      };
-      const extra = json(data.extra);
-      if (parsed.title) data.title = parsed.title;
-      if (parsed.content) data.content = parsed.content;
-      extra.comments_preview = parsed.comments.slice(0, 20);
-      extra.image_urls = parsed.images;
-      data.extra = extra;
-      const nextGuidance = result
-        ? { ...guidance, recommendation: result.recommendation, sentiment: result.sentiment, reason: result.reason, tags: result.tags || [], ai_review: review }
-        : { ...guidance, ai_review: review };
-      xhsRun('update collection_candidates set payload = ?, guidance = ? where id = ?', [
-        JSON.stringify(data), JSON.stringify(nextGuidance), id,
-      ]);
-      items.push({ id, title: String(data.title || ''), state: review.state, reason: review.reason });
-    } catch (error: any) {
-      console.error('[xhs] AI 复核异常', id, error?.message || String(error));
-      items.push({ id, title: '', state: 'failed', reason: error?.message || String(error) });
-    }
+  const concurrency = Math.min(3, Math.max(1, ids.length));
+  for (let start = 0; start < ids.length; start += concurrency) {
+    if (stopRequested()) { aiJob = { ...aiJob, state: 'finished', error: '用户已停止 AI 复核' }; return; }
+    const chunk = ids.slice(start, start + concurrency);
+    const first = xhsGet<Row>('select title from collection_candidates where id = ?', [chunk[0]]);
+    aiJob = { ...aiJob, phase: 'AI 复核中', current: { id: chunk[0], title: String(first?.title || '') } };
+    const settled = await Promise.all(chunk.map(async (id) => {
+      try { return await reviewOne(id, cfg); }
+      catch (error: any) {
+        console.error('[xhs] AI 复核异常', id, error?.message || String(error));
+        return { id, title: '', state: 'failed', reason: error?.message || String(error) };
+      }
+    }));
+    items.push(...settled);
     aiJob = { ...aiJob, done: items.length, items };
   }
-  console.log('[xhs] AI 复核结束', jobId, aiJob.state, items.length);
   aiJob = { ...aiJob, state: 'finished', current: null, phase: '' };
 }
 
 export function localAiStatus(): Record<string, unknown> {
-  const pending = xhsAll<Row>("select count(*) n from collection_candidates where verdict = 'pending'")[0]?.n || 0;
-  return { ...aiJob, pending: Number(pending) };
+  const pending = pendingCount();
+  const unconfirmed = Number(xhsAll<Row>(
+    `select count(*) n from collection_candidates c
+     where c.verdict = 'pending' and c.guidance like '%"ai_review"%'
+       and c.guidance like '%"state":"finished"%'`,
+  )[0]?.n || 0);
+  return { ...aiJob, pending, unconfirmed };
 }
 
 export function localAiResults(jobId: string): Record<string, unknown> {
-  const ids: number[] = Array.isArray(aiJob.candidate_ids) ? aiJob.candidate_ids as number[] : [];
-  if (aiJob.id !== jobId) throw new Error('AI 复核任务已失效');
-  if (aiJob.state === 'running') throw new Error('AI 复核仍在进行');
-  const items = ids.map((id) => {
-    const row = xhsGet<Row>('select * from collection_candidates where id = ?', [id]);
-    if (!row) return null;
+  if (jobId !== 'pending' && aiJob.id !== jobId) throw new Error('AI 复核任务已失效');
+  if (jobId !== 'pending' && aiJob.state === 'running') throw new Error('AI 复核仍在进行');
+  let rows: Row[];
+  if (jobId === 'pending') {
+    rows = xhsAll<Row>(
+      `select * from collection_candidates where verdict = 'pending' and guidance like '%"ai_review"%'
+       order by id desc limit 100`,
+    );
+  } else {
+    const ids: number[] = Array.isArray(aiJob.candidate_ids) ? aiJob.candidate_ids as number[] : [];
+    rows = ids.map((id) => xhsGet<Row>('select * from collection_candidates where id = ?', [id])).filter(Boolean) as Row[];
+  }
+  const items = rows.map((row) => {
     const data = json(row.payload);
     const guidance = json(row.guidance);
     return {
-      id, run_id: row.run_id, review_kind: 'candidate', keyword: row.keyword,
+      id: row.id, run_id: row.run_id, review_kind: 'candidate', keyword: row.keyword,
       title: data.title || '', url: data.url, sentiment: guidance.sentiment,
       ai_review: guidance.ai_review,
     };
-  }).filter(Boolean);
+  });
   return { items, total: items.length };
 }
 
@@ -520,48 +832,167 @@ export function localDecide(payload: Record<string, unknown>): { verdict: string
   const row = xhsGet<Row>('select * from collection_candidates where id = ?', [id]);
   if (!row) throw new Error('候选笔记不存在');
   if (row.verdict === verdict) return { verdict };
-
   xhsRun('update collection_candidates set verdict = ? where id = ? and verdict = ?', [verdict, id, 'pending']);
   if (kind !== 'candidate' || verdict !== 'kept') return { verdict };
-
   const data = json(row.payload);
   const guidance = json(row.guidance);
   const label = String(payload.sentiment || guidance.sentiment || 'neutral');
   const score = label === 'positive' ? 0.6 : label === 'negative' ? -0.6 : 0;
   const extra = {
-    ...(data.extra || {}),
+    ...(json(data.extra) || {}),
     tags: guidance.tags || [],
     sentiment_reason: guidance.reason || '',
     sentiment_source: payload.sentiment ? 'manual' : (guidance.source || ''),
     ai_review: guidance.ai_review,
-    comments_preview: guidance.ai_review?.comments_preview || (data.extra || {}).comments_preview || [],
-    image_urls: (data.extra || {}).image_urls || [],
+    comments_preview: (json(data.extra) || {}).comments_preview || [],
+    image_urls: (json(data.extra) || {}).image_urls || [],
   };
-  let post = xhsGet<Row>('select id from posts where note_id = ?', [data.note_id]);
-  if (!post) {
-    xhsRun(
-      `insert into posts
-         (note_id, keyword, title, content, author, url, publish_at, collected_at, likes, comments,
-          collects, shares, source, sentiment_label, sentiment_score, extra)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        data.note_id, data.keyword || row.keyword, data.title || '', data.content || '', data.author || '',
-        data.url || '', data.publish_at || beijingIso(), beijingIso(),
-        Number(data.likes || 0), Number(data.comments || 0), Number(data.collects || 0), Number(data.shares || 0),
-        data.source || 'xhs_cdp', label, score, JSON.stringify(extra),
-      ],
-    );
-    post = xhsGet<Row>('select id from posts where note_id = ?', [data.note_id]);
-  }
-  const postId = post?.id;
-  if (postId && row.group_id) {
-    xhsRun(
-      'insert into post_groups (post_id, group_id) values (?, ?) on conflict(post_id, group_id) do nothing',
-      [postId, row.group_id],
-    );
-  }
-  if (postId) xhsRun('update collection_candidates set post_id = ? where id = ?', [postId, id]);
+  xhsBatch(() => {
+    const postId = ensurePost(data, Number(row.group_id || 0), label, score, extra);
+    if (postId) xhsRun('update collection_candidates set post_id = ? where id = ?', [postId, id]);
+  });
   return { verdict };
+}
+
+export function localFollowup(payload: Record<string, unknown>): Row {
+  const id = Number(payload.id);
+  const status = String(payload.status || '');
+  if (!['pending', 'replied', 'resolved'].includes(status)) throw new Error('无效的处理状态');
+  const post = xhsGet<Row>('select * from posts where id = ?', [id]);
+  if (!post) throw new Error('笔记不存在');
+  if (post.sentiment_label !== 'negative') throw new Error('只有负面笔记支持处理流程');
+  const current = xhsGet<Row>('select * from note_followups where post_id = ?', [id]);
+  const old = String(current?.status || 'pending');
+  if (old !== status && status !== ({ pending: 'replied', replied: 'resolved', resolved: 'pending' } as Record<string, string>)[old]) {
+    throw new Error('处理状态已变化，请刷新后重试');
+  }
+  const events = json(current?.events, []) as Row[];
+  const event: Row = { status, at: beijingIso() };
+  if (status === 'replied') {
+    const commentId = String(payload.comment_id || '');
+    const comment = (json(json(post.extra).comments_preview, []) as Row[])
+      .find((item) => String(item.id || '') === commentId);
+    const name = comment ? officialName(String(comment.user_id || '')) : undefined;
+    if (!comment || !name) throw new Error('请选择已同步的官方账号回复作为凭证');
+    event.evidence = { ...comment, official: name };
+  }
+  xhsBatch(() => {
+    xhsRun(
+      `insert into note_followups (post_id, status, events) values (?, ?, ?)
+       on conflict(post_id) do update set status = excluded.status, events = excluded.events`,
+      [id, status, JSON.stringify([...events, event])],
+    );
+  });
+  return mapPost(xhsGet<Row>('select * from posts where id = ?', [id])!);
+}
+
+function userIdFromUrl(url: string): string {
+  const match = String(url || '').match(/user\/profile\/([0-9a-zA-Z]{16,32})/);
+  return match ? match[1] : '';
+}
+
+export function localAddAccount(payload: Record<string, unknown>): Row {
+  const userId = userIdFromUrl(String(payload.url || '')) || String(payload.id || '');
+  if (!userId) throw new Error('无法从小红书主页链接提取用户 ID');
+  const name = String(payload.name || '').trim();
+  if (!name) throw new Error('请填写账号名称');
+  const project = String(payload.project || '').trim();
+  const group = xhsGet<Row>('select id from monitor_groups where name = ?', [project], 'config');
+  if (!group) throw new Error('请选择有效的监控项目');
+  xhsBatch(() => {
+    xhsRun(
+      `insert into official_accounts (user_id, name, group_id, enabled) values (?, ?, ?, ?)
+       on conflict(user_id) do update set name = excluded.name, group_id = excluded.group_id, enabled = excluded.enabled`,
+      [userId, name, group.id, payload.enabled === false ? 0 : 1], 'config',
+    );
+  });
+  return { id: userId, name, project, enabled: payload.enabled !== false,
+    profile: `https://www.xiaohongshu.com/user/profile/${userId}` };
+}
+
+export function localEditAccount(payload: Record<string, unknown>): Row {
+  const userId = String(payload.id || userIdFromUrl(String(payload.url || '')) || '');
+  if (!userId) throw new Error('缺少账号 ID');
+  const name = String(payload.name || '').trim();
+  const project = String(payload.project || '').trim();
+  const group = xhsGet<Row>('select id from monitor_groups where name = ?', [project], 'config');
+  if (!name || !group) throw new Error('请填写账号名称并选择监控项目');
+  xhsBatch(() => {
+    xhsRun('update official_accounts set name = ?, group_id = ?, enabled = ? where user_id = ?',
+      [name, group.id, payload.enabled === false ? 0 : 1, userId], 'config');
+  });
+  return { id: userId, name, project, enabled: payload.enabled !== false,
+    profile: `https://www.xiaohongshu.com/user/profile/${userId}` };
+}
+
+export async function localImportNote(payload: Record<string, unknown>): Promise<{ post: Row }> {
+  const url = String(payload.url || '').trim();
+  if (!url) throw new Error('请输入小红书原帖链接');
+  const detail = await fetchNoteDetail(url);
+  const userId = detail.author_id;
+  if (!userId) throw new Error('无法读取原帖作者，请检查链接');
+  const account = xhsGet<Row>(
+    `select a.name, g.id group_id, g.name project from official_accounts a
+     join monitor_groups g on g.id = a.group_id
+     where a.user_id = ? and a.enabled = 1 and g.enabled = 1`,
+    [userId], 'config',
+  );
+  if (!account) throw new Error('该作者不是已启用的官方账号，无法补录');
+  const data = {
+    note_id: detail.note_id || (String(url).match(/(?:explore|discovery\/item)\/([0-9a-zA-Z]{16,32})/) || [])[1] || '',
+    keyword: account.project,
+    title: detail.title,
+    content: detail.content,
+    author: detail.author,
+    url: detail.url || url,
+    publish_at: detail.publish_at || beijingIso(),
+    likes: 0, comments: detail.comment_count, collects: 0, shares: 0, source: 'official_import',
+  };
+  const extra = {
+    user_id: userId, image_urls: detail.images, comments_preview: detail.comments.slice(0, 20),
+    content_fetched_at: beijingIso(), publish_time_known: Boolean(detail.publish_at),
+  };
+  let postId: number | null = null;
+  xhsBatch(() => {
+    postId = ensurePost(data, Number(account.group_id), 'neutral', 0, extra);
+  });
+  const post = xhsGet<Row>('select * from posts where id = ?', [postId || -1]);
+  if (!post) throw new Error('补录失败');
+  return { post: mapPost(post) };
+}
+
+export async function localRetry(payload: Record<string, unknown>): Promise<{ id: string }> {
+  const runId = String(payload.runId || '');
+  const row = xhsGet<Row>('select snapshot from collection_runs where id = ?', [runId]);
+  if (!row) throw new Error('采集记录不存在');
+  const snapshot = json(row.snapshot, {});
+  const coverage = (snapshot.coverage || []) as Row[];
+  const terms: CollectTerm[] = [];
+  for (const item of coverage) {
+    if (item.state === 'covered') continue;
+    const group = xhsGet<Row>('select id from monitor_groups where name = ?', [item.project], 'config');
+    if (!group) continue;
+    terms.push({
+      group_id: Number(group.id), group_name: String(item.project), word: String(item.term),
+      trusted: true, since: item.since ? String(item.since) : undefined, until: item.until ? String(item.until) : undefined,
+    });
+  }
+  if (!terms.length) throw new Error('没有需要重试的关键词');
+  resetStop();
+  return startCollect({
+    mode: 'retry', terms, updateCursor: false, retryOf: runId,
+    limit: Math.min(Math.max(Number(payload.limit || 30), 1), 100),
+    sort: String(payload.sort || 'time_descending'),
+  });
+}
+
+export async function localBrowserStatus(): Promise<{ connected: boolean }> {
+  try {
+    const response = await axios.get('http://127.0.0.1:9222/json/version', { timeout: 1500, proxy: false });
+    return { connected: response.status === 200 };
+  } catch {
+    return { connected: false };
+  }
 }
 
 export function localStop(): boolean {

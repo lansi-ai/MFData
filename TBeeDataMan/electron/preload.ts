@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   xhsReviewDecide: (params: any) => ipcRenderer.invoke('api:xhs:review-decide', params),
   xhsRestartService: () => ipcRenderer.invoke('api:xhs:restart-service'),
   xhsOpenDebugBrowser: () => ipcRenderer.invoke('api:xhs:open-debug-browser'),
+  xhsExportDb: () => ipcRenderer.invoke('api:xhs:export-db'),
   xhsLoginStatus: () => ipcRenderer.invoke('api:xhs:login-status'),
   xhsLogin: () => ipcRenderer.invoke('api:xhs:login'),
   xhsOpenNote: (url: string) => ipcRenderer.invoke('api:xhs:open-note', url),
