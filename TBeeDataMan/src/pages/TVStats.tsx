@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Button, Group, Text, TextInput } from '@mantine/core';
-import { IconSearch, IconDownload, IconTrash, IconExternalLink } from '@tabler/icons-react';
+import { Button, Group, Text, TextInput, Modal, Stack } from '@mantine/core';
+import { IconSearch, IconDownload, IconTrash, IconExternalLink, IconCalendarMonth } from '@tabler/icons-react';
 import DataTable, { Column } from '../components/DataTable';
 import PaginationBar from '../components/PaginationBar';
 import StatusBar from '../components/StatusBar';
@@ -32,10 +32,34 @@ export default function TVStats() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  // 按月抓取
+  const [monthOpen, setMonthOpen] = useState(false);
+  const [month, setMonth] = useState(() => {
+    const d = new Date(); d.setMonth(d.getMonth() - 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
+  const [monthLoading, setMonthLoading] = useState(false);
+  const [monthMsg, setMonthMsg] = useState('');
+  const [monthResult, setMonthResult] = useState<any>(null);
+
   // 数据写入缓存，切换页面后保留
   useEffect(() => {
     setPageCache(CACHE_KEY, { items, status });
   }, [items, status, setPageCache]);
+
+  // 源站触发 Cloudflare 人机验证时，提示用户在弹出的浏览器窗口完成验证
+  useEffect(() => {
+    if (!window.electronAPI?.onFetchProgress) return;
+    const handler = window.electronAPI.onFetchProgress((data: any) => {
+      if (data?.source === 'tvstats' && data?.stage === 'verify' && data?.message) {
+        setStatus({ type: 'info', msg: data.message });
+      }
+      if (data?.source === 'tvstats-month' && data?.message) {
+        setMonthMsg(data.message);
+      }
+    });
+    return () => window.electronAPI.offFetchProgress(handler);
+  }, []);
 
   async function startFetch() {
     if (!date) return;
@@ -66,6 +90,37 @@ export default function TVStats() {
     } catch (e: any) { setStatus({ type: 'error', msg: e.message }); }
   }
 
+  async function startMonthFetch() {
+    if (!proxy.trim()) { setShowProxyReminder(true); return; }
+    setMonthLoading(true);
+    setMonthResult(null);
+    setMonthMsg('准备中…');
+    try {
+      const result = await window.electronAPI.tvFetchMonth({ month });
+      if (result.success) {
+        setMonthResult(result);
+        const okDays = result.days.filter((d: any) => d.ok).length;
+        setMonthMsg(`完成：${okDays}/${result.days.length} 天，共 ${result.total} 条`);
+      } else {
+        setMonthMsg(result.error || '抓取失败');
+      }
+    } catch (e: any) { setMonthMsg(e.message); }
+    setMonthLoading(false);
+  }
+
+  async function exportMonth() {
+    if (!monthResult) return;
+    try {
+      const result = await window.electronAPI.tvExportMonth({ month: monthResult.month, days: monthResult.days });
+      if (result.success) {
+        setMonthMsg(`导出完成: ${result.filename}`);
+        window.electronAPI.openFile(result.filepath);
+      } else {
+        setMonthMsg(result.error || '导出失败');
+      }
+    } catch (e: any) { setMonthMsg(e.message); }
+  }
+
   function clearAll() { setItems([]); setStatus({ type: 'info', msg: '' }); setPage(1); }
 
   const paginated = items.slice((page - 1) * pageSize, page * pageSize);
@@ -75,7 +130,7 @@ export default function TVStats() {
     { key: 'title', header: '剧名' },
     { key: 'network', header: '网络/平台' },
     { key: 'buzzScore', header: '热度分', center: true, width: 80 },
-    { key: 'status', header: '状态', center: true, width: 80 },
+    { key: 'status', header: '状态/备注', center: true, width: 170 },
   ];
 
   return (
@@ -102,6 +157,13 @@ export default function TVStats() {
             color="accent"
           >
             抓取数据
+          </Button>
+          <Button
+            variant="default"
+            leftSection={<IconCalendarMonth size={16} />}
+            onClick={() => setMonthOpen(true)}
+          >
+            按月抓取
           </Button>
           <Button
             variant="default"
@@ -156,6 +218,40 @@ export default function TVStats() {
           description="选择日期后点击「抓取数据」按钮开始获取欧美排行"
         />
       )}
+      <Modal
+        opened={monthOpen}
+        onClose={() => { if (!monthLoading) setMonthOpen(false); }}
+        title="按月抓取（欧美）"
+        centered
+        closeOnClickOutside={!monthLoading}
+        closeOnEscape={!monthLoading}
+      >
+        <Stack gap="md">
+          <TextInput
+            type="month"
+            label="月份"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+            disabled={monthLoading}
+            w={200}
+          />
+          {monthMsg && <StatusBar type={monthResult ? 'success' : 'info'} message={monthMsg} />}
+          <Group justify="flex-end">
+            {monthResult && (
+              <Button variant="light" leftSection={<IconDownload size={14} />} onClick={exportMonth}>
+                导出 Excel
+              </Button>
+            )}
+            <Button leftSection={<IconSearch size={16} />} loading={monthLoading} onClick={startMonthFetch} color="accent">
+              开始抓取
+            </Button>
+          </Group>
+          <Text size="xs" c="dimmed">
+            逐日抓取整月数据，导出文件包含「汇总」及每天的工作表（表名为日期）。
+          </Text>
+        </Stack>
+      </Modal>
+
       <ProxyReminder
         opened={showProxyReminder}
         onClose={() => setShowProxyReminder(false)}

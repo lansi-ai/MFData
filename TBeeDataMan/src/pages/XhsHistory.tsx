@@ -1,0 +1,122 @@
+import { useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Alert, Badge, Button, Card, Group, Loader, Pagination, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
+import { IconArrowLeft } from '@tabler/icons-react';
+import XhsCollectionActions from '../components/XhsCollectionActions';
+import { runColor, runLabel, useXhsResource, xhs, xhsNotesPath, xhsTime } from '../utils/xhsWorkbench';
+import type { XhsDashboardData, XhsPage, XhsRun } from '../utils/xhsWorkbench';
+import './XhsWorkbench.css';
+
+function RunBadge({ run }: { run: XhsRun }) {
+  const status = run.state === 'finished' && !run.coverage?.length ? '已完成' : runLabel[run.state];
+  return <Badge variant="light" color={runColor[run.state]}>{status || run.state}</Badge>;
+}
+
+function candidateCount(run?: XhsRun) {
+  if (!run || run.state === 'running') return '—';
+  return run.new_candidates || (run.state === 'finished' ? 0 : '—');
+}
+
+function RunDetail({ runId }: { runId: string }) {
+  const navigate = useNavigate();
+  const { data: run, error, reload } = useXhsResource<XhsRun>('run', { runId }, 1800);
+  const [retrying, setRetrying] = useState(false);
+  const [failure, setFailure] = useState('');
+  const items = run?.coverage || [];
+  const covered = items.filter((item) => item.state === 'covered').length;
+  const running = run?.state === 'running';
+  const eligible = items.some((item) => item.state !== 'covered');
+  const stats = [
+    { label: '关键词已覆盖', value: items.length ? `${covered} / ${items.length}` : '—' },
+    { label: '新候选', value: candidateCount(run) },
+    { label: '本轮待复核', value: run?.pending ?? '—' },
+  ];
+  async function retry() {
+    setRetrying(true); setFailure('');
+    try {
+      const result = await xhs<{ id: string }>('retry', { runId });
+      navigate('/xhs/history/' + result.id);
+    } catch (cause) {
+      setFailure((cause as Error).message);
+    } finally {
+      setRetrying(false);
+    }
+  }
+  return <Stack className="xhs-page">
+    <Group gap="xs"><Button variant="subtle" size="compact-sm" leftSection={<IconArrowLeft size={14} />}
+      onClick={() => navigate('/xhs/history')}>采集历史</Button>
+      {run?.retry_of && <Button variant="subtle" size="compact-sm" onClick={() => navigate('/xhs/history/' + run.retry_of)}>查看原批次</Button>}
+    </Group>
+    <Group justify="space-between">
+      <div><Title order={1} size="h2">{run?.range || '采集任务'}</Title>
+        {run && <Text size="sm" c="dimmed">{xhsTime(run.since)} 至 {xhsTime(run.until)} · {run.id.slice(0, 8)}
+          {run.retry_of ? ' · 重试任务' : ''}</Text>}</div>
+      {eligible && !running && <Button loading={retrying} onClick={retry}>重试未覆盖范围</Button>}
+    </Group>
+    {(error || failure) && <Alert color="red"><Group justify="space-between">{error || failure}
+      {error && <Button size="xs" variant="light" onClick={reload}>刷新</Button>}</Group></Alert>}
+    {!run && !error && <Loader size="sm" />}
+    {run && <>
+      <Card withBorder><Stack gap="sm">
+        <Group justify="space-between"><Title order={2} size="h5">采集结果</Title><RunBadge run={run} /></Group>
+        {running && <><Text size="sm" c="dimmed">{run.target || (run.phase === 'analyzing' ? '正在分析候选' : '正在准备采集')}</Text>
+          <Progress animated value={100 * (run.collected || 0) / (run.total || 1)} /></>}
+        <SimpleGrid cols={3}>
+          {stats.map((stat) => <Card key={stat.label} bg="var(--mantine-color-default-hover)" p="xs">
+            <Text fw={700} size="xl">{stat.value}</Text><Text size="xs" c="dimmed">{stat.label}</Text></Card>)}
+        </SimpleGrid>
+        <Group justify="space-between">
+          {run.state === 'finished' && !run.new_candidates
+            ? <Text size="sm" c="dimmed">本轮范围已确认，无新候选。</Text>
+            : <Text size="sm" c="dimmed">{eligible && !running ? '未覆盖的关键词保留原断点。' : ''}</Text>}
+          {!!run.pending && <Button size="sm" onClick={() => navigate(xhsNotesPath({ tab: 'pending', runId }))}>复核本轮候选</Button>}
+        </Group>
+      </Stack></Card>
+      <Card withBorder><Title order={2} size="h5" mb="xs">关键词覆盖</Title>
+        {items.length ? <Table.ScrollContainer minWidth={550}><Table>
+          <Table.Thead><Table.Tr><Table.Th>项目 / 关键词</Table.Th><Table.Th>采集范围</Table.Th><Table.Th>覆盖结果</Table.Th></Table.Tr></Table.Thead>
+          <Table.Tbody>{items.map((item) => <Table.Tr key={`${item.project}-${item.term}`}>
+            <Table.Td><Text fw={600} size="sm">{item.term}</Text><Text c="dimmed" size="xs">{item.project}</Text></Table.Td>
+            <Table.Td><Text size="sm">{xhsTime(item.since)} 至 {xhsTime(item.until)}</Text>
+              <Text c="dimmed" size="xs">增量断点 {xhsTime(item.checkpoint || item.previous)}</Text></Table.Td>
+            <Table.Td><Badge variant="light" color={item.state === 'covered' ? 'teal' : item.state === 'pending' ? 'blue' : 'orange'}>
+              {item.state === 'covered' ? '已覆盖' : item.state === 'pending' ? '待确认' : item.state === 'gap' ? '覆盖不足' : '失败'}</Badge>
+              {item.reason && <Text size="xs" c="dimmed">{item.reason}</Text>}</Table.Td>
+          </Table.Tr>)}</Table.Tbody>
+        </Table></Table.ScrollContainer> : <Text size="sm" c="dimmed">此批次无关键词覆盖记录。</Text>}
+        {!!(run.errors?.length || run.warnings?.length) && <details style={{ marginTop: 12 }}><summary>采集日志</summary>
+          {[...(run.errors || []), ...(run.warnings || [])].map((message, index) => <Text key={index} size="sm" c="dimmed">{message}</Text>)}</details>}
+      </Card>
+    </>}
+  </Stack>;
+}
+
+function HistoryList() {
+  const navigate = useNavigate();
+  const [page, setPage] = useState(1);
+  const limit = 20;
+  const { data, error, reload } = useXhsResource<XhsPage<XhsRun>>('history', { limit, offset: (page - 1) * limit }, 8000);
+  const dashboard = useXhsResource<XhsDashboardData>('dashboard', { hours: 24 }, 8000);
+  return <Stack className="xhs-page">
+    <Group justify="space-between" align="end"><div><Title order={1} size="h2">采集历史</Title>
+      <Text size="sm" c="dimmed">查看每轮采集的候选数、覆盖范围和失败原因</Text></div>
+      <XhsCollectionActions running={dashboard.data?.running} showSettings /></Group>
+    {error && <Alert color="red"><Group justify="space-between">{error}<Button size="xs" variant="light" onClick={reload}>刷新</Button></Group></Alert>}
+    {!data && !error && <Loader size="sm" />}
+    {data && <Card withBorder>
+      <Group justify="space-between" mb="sm"><Title order={2} size="h5">采集记录</Title><Text size="sm" c="dimmed">{data.total} 轮</Text></Group>
+      {data.items.map((run) => <Group key={run.id} justify="space-between" py="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+        <div><Group gap="xs"><Text fw={650}>{run.range || '采集任务'} · {xhsTime(run.started_at)}</Text><RunBadge run={run} /></Group>
+          <Text size="xs" c="dimmed">{xhsTime(run.since)} 至 {xhsTime(run.until)} · 新候选 {candidateCount(run)} 条</Text></div>
+        <Button variant="subtle" size="xs" onClick={() => navigate('/xhs/history/' + run.id)}>查看详情 →</Button>
+      </Group>)}
+      {!data.items.length && <Text size="sm" c="dimmed">暂无采集记录。</Text>}
+      {data.total > limit && <Pagination mt="sm" value={page} total={Math.ceil(data.total / limit)} onChange={setPage} />}
+    </Card>}
+  </Stack>;
+}
+
+export default function XhsHistory() {
+  const { runId } = useParams();
+  return runId ? <RunDetail key={runId} runId={runId} /> : <HistoryList />;
+}

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Card, Button, Group, Text, TextInput, Select, Badge, Table } from '@mantine/core';
-import { IconPlug, IconPlugOff, IconSearch, IconAutomation } from '@tabler/icons-react';
+import { Card, Button, Group, Text, TextInput, Select, Badge, Table, Slider, Stack, Divider } from '@mantine/core';
+import { IconPlug, IconPlugOff, IconSearch, IconAutomation, IconTextSize, IconZoomIn } from '@tabler/icons-react';
 import StatusBar from '../components/StatusBar';
 import { useAppStore } from '../store/appStore';
 import type { ProxyTestResults, ProxyTestResult } from '../types';
@@ -9,6 +9,11 @@ declare global { interface Window { electronAPI: any; } }
 
 export default function Settings() {
   const { proxy, proxyType, saveProxy } = useAppStore();
+  const fontScale = useAppStore((s) => s.fontScale);
+  const uiScale = useAppStore((s) => s.uiScale);
+  const setFontScale = useAppStore((s) => s.setFontScale);
+  const setUiScale = useAppStore((s) => s.setUiScale);
+  const saveDisplayScale = useAppStore((s) => s.saveDisplayScale);
   const [url, setUrl] = useState(proxy);
   const [type, setType] = useState(proxyType);
   const [testResults, setTestResults] = useState<ProxyTestResults | null>(null);
@@ -75,6 +80,58 @@ export default function Settings() {
   return (
     <div>
       <Text size="xl" fw={700} mb="lg">全局设置</Text>
+
+      <Card withBorder p="md" mb="md">
+        <Group mb="sm">
+          <IconTextSize size={18} color="var(--mantine-color-blue-6)" />
+          <Text fw={600} size="sm">显示设置</Text>
+          <Badge size="xs" variant="light">拖动即预览</Badge>
+        </Group>
+        <Stack gap="lg">
+          <div>
+            <Group justify="space-between" mb={4}>
+              <Group gap={6}>
+                <IconTextSize size={16} />
+                <Text size="sm" fw={500}>字体大小</Text>
+              </Group>
+              <Text size="sm" c="dimmed">{fontScale}%</Text>
+            </Group>
+            <Slider
+              min={85}
+              max={150}
+              step={5}
+              value={fontScale}
+              onChange={setFontScale}
+              onChangeEnd={(v) => saveDisplayScale(v, uiScale)}
+              marks={[{ value: 85, label: '小' }, { value: 100, label: '100%' }, { value: 150, label: '大' }]}
+            />
+            <Text size="xs" c="dimmed">只调整文字，不改变控件和间距。</Text>
+          </div>
+          <Divider />
+          <div>
+            <Group justify="space-between" mb={4}>
+              <Group gap={6}>
+                <IconZoomIn size={16} />
+                <Text size="sm" fw={500}>界面大小</Text>
+              </Group>
+              <Text size="sm" c="dimmed">{uiScale}%</Text>
+            </Group>
+            <Slider
+              min={80}
+              max={130}
+              step={5}
+              value={uiScale}
+              onChange={setUiScale}
+              onChangeEnd={(v) => saveDisplayScale(fontScale, v)}
+              marks={[{ value: 80, label: '紧凑' }, { value: 100, label: '100%' }, { value: 130, label: '大' }]}
+            />
+            <Text size="xs" c="dimmed">整体缩放界面（文字、表格、按钮一起变）。</Text>
+          </div>
+          <Group justify="flex-end">
+            <Button variant="light" onClick={() => saveDisplayScale(100, 100)}>恢复默认</Button>
+          </Group>
+        </Stack>
+      </Card>
 
       <Card withBorder p="md" mb="md">
         <Group mb="sm">

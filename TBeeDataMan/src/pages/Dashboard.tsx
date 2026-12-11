@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Card, SimpleGrid, Text, Group } from '@mantine/core';
-import { IconCheck, IconDownload, IconClock } from '@tabler/icons-react';
+import { IconCheck, IconDownload, IconClock, IconMessageCircle } from '@tabler/icons-react';
 import { useNavigate } from 'react-router-dom';
 import type { HistoryRecord } from '../types';
 
@@ -32,6 +32,7 @@ export default function Dashboard() {
     { label: '韩国', desc: '韩国内容话题度', icon: IconClock, path: '/fundex' },
     { label: '日本', desc: '日本电视剧点数', icon: IconClock, path: '/achikochi' },
     { label: 'AI 推荐数据源', desc: 'DeepSeek 智能推荐', icon: IconDownload, path: '/datasource' },
+    { label: '小红书舆情', desc: '本地采集 · 热点预警', icon: IconMessageCircle, path: '/xhs' },
   ];
 
   const stats = [

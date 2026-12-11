@@ -14,6 +14,8 @@ interface AppState {
   changelog: string[];
   colorScheme: string;
   systemAccent: string | null;
+  fontScale: number;
+  uiScale: number;
   updateInfo: UpdateInfo | null;
   updatePercent: number;
   updateDownloaded: boolean;
@@ -24,6 +26,9 @@ interface AppState {
   loadConfig: () => Promise<void>;
   saveProxy: (url: string, type: string) => Promise<void>;
   setApiKey: (key: string) => Promise<void>;
+  setFontScale: (percent: number) => void;
+  setUiScale: (percent: number) => void;
+  saveDisplayScale: (fontScale: number, uiScale: number) => Promise<void>;
   setVersion: (v: string) => void;
 }
 
@@ -37,6 +42,8 @@ export const useAppStore = create<AppState>((set) => ({
   changelog: [],
   colorScheme: 'light',
   systemAccent: null,
+  fontScale: 100,
+  uiScale: 100,
   updateInfo: null,
   updatePercent: 0,
   updateDownloaded: false,
@@ -53,6 +60,8 @@ export const useAppStore = create<AppState>((set) => ({
         proxyType: cfg.proxyType || 'http',
         apiKey: cfg.deepseekApiKey || '',
         colorScheme: cfg.theme || 'light',
+        fontScale: Number(cfg.fontScale || 100),
+        uiScale: Number(cfg.uiScale || 100),
         loading: false,
       });
     } catch { set({ loading: false }); }
@@ -66,6 +75,14 @@ export const useAppStore = create<AppState>((set) => ({
   setApiKey: async (key) => {
     set({ apiKey: key });
     await window.electronAPI.saveConfig({ deepseekApiKey: key });
+  },
+
+  setFontScale: (percent) => set({ fontScale: percent }),
+  setUiScale: (percent) => set({ uiScale: percent }),
+
+  saveDisplayScale: async (fontScale, uiScale) => {
+    set({ fontScale, uiScale });
+    await window.electronAPI.saveConfig({ fontScale, uiScale });
   },
 
   setVersion: (v) => set({ version: v }),

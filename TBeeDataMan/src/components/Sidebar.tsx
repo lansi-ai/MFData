@@ -1,7 +1,7 @@
 import { NavLink, Stack, Text, Box, rem } from '@mantine/core';
 import {
   IconHome, IconChartBar, IconDeviceTv, IconFlag, IconBroadcast,
-  IconRobot, IconSettings, IconClipboard, IconAlertTriangle,
+  IconRobot, IconSettings, IconClipboard, IconAlertTriangle, IconMessageCircle,
 } from '@tabler/icons-react';
 
 const items = [
@@ -11,6 +11,7 @@ const items = [
   { path: '/fundex',    label: '韩国',        icon: IconFlag },
   { path: '/achikochi', label: '日本',        icon: IconBroadcast },
   { path: '/datasource',label: '推荐数据源',       icon: IconRobot },
+  { path: '__xhs__',    label: '小红书舆情',       icon: IconMessageCircle },
   { path: '/settings',  label: '全局设置',         icon: IconSettings },
   { path: '/history',   label: '抓取记录',         icon: IconClipboard },
   { path: '/errorlog',  label: '错误日志',         icon: IconAlertTriangle },
@@ -50,6 +51,56 @@ export default function Sidebar({ activePath, onNavigate, colorScheme }: Props) 
       {/* ========== 导航列表 ========== */}
       <Stack gap={2} pt={10} px={4} style={{ flex: 1, overflow: 'hidden' }}>
         {items.map((item) => {
+          if (item.path === '__xhs__') {
+            const active = activePath.startsWith('/xhs');
+            return (
+              <NavLink
+                key={item.path}
+                active={active}
+                defaultOpened
+                label={<Text size="sm" fw={active ? 600 : 400}>{item.label}</Text>}
+                leftSection={<item.icon size={18} stroke={active ? 2.25 : 1.5} style={{ opacity: active ? 1 : 0.55 }} />}
+                onClick={() => onNavigate('/xhs')}
+                variant={active ? 'light' : 'subtle'}
+                color="accent"
+                style={{ borderRadius: rem(8) }}
+                childrenOffset={22}
+              >
+                <NavLink
+                  label={<Text size="sm">舆情看板</Text>}
+                  active={activePath === '/xhs'}
+                  onClick={() => onNavigate('/xhs')}
+                  variant={activePath === '/xhs' ? 'light' : 'subtle'}
+                  color="accent"
+                  style={{ borderRadius: rem(8) }}
+                />
+                <NavLink
+                  label={<Text size="sm">笔记与复核</Text>}
+                  active={activePath === '/xhs/notes'}
+                  onClick={() => onNavigate('/xhs/notes')}
+                  variant={activePath === '/xhs/notes' ? 'light' : 'subtle'}
+                  color="accent"
+                  style={{ borderRadius: rem(8) }}
+                />
+                <NavLink
+                  label={<Text size="sm">采集历史</Text>}
+                  active={activePath.startsWith('/xhs/history')}
+                  onClick={() => onNavigate('/xhs/history')}
+                  variant={activePath === '/xhs/history' ? 'light' : 'subtle'}
+                  color="accent"
+                  style={{ borderRadius: rem(8) }}
+                />
+                <NavLink
+                  label={<Text size="sm">官方账号</Text>}
+                  active={activePath === '/xhs/accounts'}
+                  onClick={() => onNavigate('/xhs/accounts')}
+                  variant={activePath === '/xhs/accounts' ? 'light' : 'subtle'}
+                  color="accent"
+                  style={{ borderRadius: rem(8) }}
+                />
+              </NavLink>
+            );
+          }
           const active = activePath === item.path;
           return (
             <NavLink

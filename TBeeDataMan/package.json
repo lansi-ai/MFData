@@ -1,12 +1,12 @@
 {
   "name": "beedata",
-  "version": "1.2.3",
+  "version": "1.2.5",
   "description": "蜜蜂数据管理工具",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
-    "electron:dev": "node scripts/dev.mjs",
+    "build": "tsc && tsc -p tsconfig.node.json && vite build",
+    "electron:dev": "tsc -p tsconfig.node.json && node scripts/dev.mjs",
     "electron:build": "npm run build && electron-builder --win --x64",
     "preview": "vite preview"
   },
@@ -42,7 +42,9 @@
     "electron-updater": "^6.6.2",
     "exceljs": "^4.4.0",
     "https-proxy-agent": "^7.0.0",
-    "socks-proxy-agent": "^8.0.0"
+    "playwright-core": "^1.65.2",
+    "socks-proxy-agent": "^8.0.0",
+    "sql.js": "^1.17.0"
   },
   "devDependencies": {
     "@mantine/core": "^7.12.0",
