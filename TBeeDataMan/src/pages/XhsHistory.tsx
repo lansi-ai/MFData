@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Alert, Badge, Button, Card, Group, Loader, Pagination, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Card, Group, Loader, Modal, Pagination, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { IconArrowLeft } from '@tabler/icons-react';
 import XhsCollectionActions from '../components/XhsCollectionActions';
 import { runColor, runLabel, useXhsResource, xhs, xhsNotesPath, xhsTime } from '../utils/xhsWorkbench';
-import type { XhsDashboardData, XhsPage, XhsRun } from '../utils/xhsWorkbench';
+import type { XhsCoverage, XhsDashboardData, XhsPage, XhsRun } from '../utils/xhsWorkbench';
 import './XhsWorkbench.css';
 
 function RunBadge({ run }: { run: XhsRun }) {
@@ -12,7 +12,7 @@ function RunBadge({ run }: { run: XhsRun }) {
   return <Badge variant="light" color={runColor[run.state]}>{status || run.state}</Badge>;
 }
 
-type LogEntry = { kind: 'ingested' | 'ignored' | 'duplicate' | 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string };
+type LogEntry = { kind: 'ingested' | 'ignored' | 'duplicate' | 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string; term?: string; project?: string };
 
 function normalizeLogs(run?: XhsRun): LogEntry[] {
   const raw: any[] = [
@@ -43,7 +43,7 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
     return {
       kind: kind as LogEntry['kind'], title: String(item.title || ''), note_id: noteId,
       url: String(item.url || (noteId ? `https://www.xiaohongshu.com/explore/${noteId}` : '')),
-      reason, at: item.at,
+      reason, at: item.at, term: item.term, project: item.project,
     };
   });
 }
@@ -56,8 +56,15 @@ function readable(value: string): string {
   return value.replace(/(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/g, '$1 $2');
 }
 
-function CollectionLogs({ run }: { run: XhsRun }) {
-  const logs = normalizeLogs(run);
+function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage }) {
+  let logs = normalizeLogs(run);
+  if (coverage) {
+    const raw: any[] = run.warnings || [];
+    const hasTerm = raw.some((item) => typeof item === 'object' && item?.term);
+    logs = logs.filter((entry: any) => hasTerm
+      ? entry.term === coverage.term && entry.project === coverage.project
+      : true);
+  }
   if (!logs.length) return <Text size="sm" c="dimmed">本轮没有跳过或失败记录。</Text>;
   const groups = (Object.keys(logLabels) as LogEntry['kind'][]).map((kind) => ({
     kind, items: logs.filter((entry) => entry.kind === kind),
@@ -117,6 +124,7 @@ function RunDetail({ runId }: { runId: string }) {
   const { data: run, error, reload } = useXhsResource<XhsRun>('run', { runId }, 1800);
   const [retrying, setRetrying] = useState(false);
   const [failure, setFailure] = useState('');
+  const [activeCoverage, setActiveCoverage] = useState<XhsCoverage | null>(null);
   const items = run?.coverage || [];
   const covered = items.filter((item) => item.state === 'covered').length;
   const running = run?.state === 'running';
@@ -172,7 +180,8 @@ function RunDetail({ runId }: { runId: string }) {
       <Card withBorder><Title order={2} size="h5" mb="xs">关键词覆盖</Title>
         {items.length ? <Table.ScrollContainer minWidth={550}><Table>
           <Table.Thead><Table.Tr><Table.Th>项目 / 关键词</Table.Th><Table.Th>采集范围</Table.Th><Table.Th>覆盖结果</Table.Th></Table.Tr></Table.Thead>
-          <Table.Tbody>{items.map((item) => <Table.Tr key={`${item.project}-${item.term}`}>
+          <Table.Tbody>{items.map((item) => <Table.Tr key={`${item.project}-${item.term}`}
+            style={{ cursor: 'pointer' }} onClick={() => setActiveCoverage(item)}>
             <Table.Td><Text fw={600} size="sm">{item.term}</Text><Text c="dimmed" size="xs">{item.project}</Text></Table.Td>
             <Table.Td><Text size="sm">{xhsTime(item.since)} 至 {xhsTime(item.until)}</Text>
               <Text c="dimmed" size="xs">增量断点 {xhsTime(item.checkpoint || item.previous)}</Text></Table.Td>
@@ -190,10 +199,15 @@ function RunDetail({ runId }: { runId: string }) {
             </Table.Td>
           </Table.Tr>)}</Table.Tbody>
         </Table></Table.ScrollContainer> : <Text size="sm" c="dimmed">此批次无关键词覆盖记录。</Text>}
-        <Card withBorder mt="md" p="sm"><Group justify="space-between" mb="xs">
-          <Title order={3} size="h6">采集日志</Title>
-          <Text size="xs" c="dimmed">按原因分类，展开查看具体笔记</Text>
-        </Group><CollectionLogs run={run} /></Card>
+        <Text size="xs" c="dimmed" mt="sm">点击上方关键词行，查看该关键词的入库与忽略明细。</Text>
+        <Modal opened={!!activeCoverage} onClose={() => setActiveCoverage(null)} centered size="xl"
+          title={<Group gap="xs">
+            <Text>{activeCoverage?.project} · {activeCoverage?.term}</Text>
+            <Badge variant="light" color="teal">入库 {activeCoverage?.ingested ?? 0}</Badge>
+            <Badge variant="light" color="gray">忽略 {activeCoverage?.ignored ?? 0}</Badge>
+          </Group>}>
+          {activeCoverage && run && <CollectionLogs run={run} coverage={activeCoverage} />}
+        </Modal>
       </Card>
     </>}
   </Stack>;

@@ -292,7 +292,7 @@ function run(payload: Record<string, unknown>): unknown {
   const warnings = (live.warnings || []) as Row[];
   const known = new Set(warnings.filter((item) => item.kind === 'ingested').map((item) => String(item.note_id || '')));
   for (const candidate of xhsAll<Row>(
-    "select note_id, payload, guidance from collection_candidates where run_id = ? and verdict = 'kept'", [id],
+    "select note_id, keyword, group_id, payload, guidance from collection_candidates where run_id = ? and verdict = 'kept'", [id],
   )) {
     const noteId = String(candidate.note_id || '');
     if (!noteId || known.has(noteId)) continue;
@@ -304,6 +304,8 @@ function run(payload: Record<string, unknown>): unknown {
     warnings.push({
       kind: 'ingested', note_id: noteId, title: String(data.title || ''), reason,
       url: String(data.url || ''), at: guidance.ai_review?.at || '',
+      term: String(candidate.keyword || ''),
+      project: String(xhsGet<Row>('select name from monitor_groups where id = ?', [candidate.group_id], 'config')?.name || ''),
     });
   }
   live.warnings = warnings;
