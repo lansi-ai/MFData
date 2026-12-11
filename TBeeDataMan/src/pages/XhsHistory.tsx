@@ -115,14 +115,14 @@ function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage
         w={180} />
       <Text size="xs" c="dimmed">共 {logs.length} 条</Text>
     </Group>
-    <Table.ScrollContainer minWidth={620}>
+    <Table.ScrollContainer minWidth={560}>
       <Table withTableBorder withColumnBorders horizontalSpacing="sm" verticalSpacing="xs">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th style={{ width: 90 }}>笔记 ID</Table.Th>
+            <Table.Th style={{ width: 78 }}>笔记 ID</Table.Th>
             <Table.Th>标题</Table.Th>
-            <Table.Th style={{ width: 150 }}>发布时间</Table.Th>
-            <Table.Th style={{ width: 220 }}>结果</Table.Th>
+            <Table.Th style={{ width: 136 }}>发布时间</Table.Th>
+            <Table.Th style={{ width: 176 }}>结果</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -251,8 +251,8 @@ function RunDetail({ runId }: { runId: string }) {
           </Table.Tr>)}</Table.Tbody>
         </Table></Table.ScrollContainer> : <Text size="sm" c="dimmed">此批次无关键词覆盖记录。</Text>}
         <Text size="xs" c="dimmed" mt="sm">点击上方关键词行，查看该关键词的入库与忽略明细。</Text>
-        <Modal opened={!!activeCoverage} onClose={() => setActiveCoverage(null)} centered size={1400}
-          styles={{ content: { width: '92vw', maxWidth: 1400 } }}
+        <Modal opened={!!activeCoverage} onClose={() => setActiveCoverage(null)} centered size="xl"
+          styles={{ content: { maxWidth: 'calc(100vw - 64px)' } }}
           title={<Stack gap={4}>
             <Group gap="xs">
               <Text>{activeCoverage?.project} · {activeCoverage?.term}</Text>
