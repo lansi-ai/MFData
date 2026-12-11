@@ -12,6 +12,66 @@ function RunBadge({ run }: { run: XhsRun }) {
   return <Badge variant="light" color={runColor[run.state]}>{status || run.state}</Badge>;
 }
 
+type LogEntry = { kind: 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; reason: string; at?: string };
+
+function normalizeLogs(run?: XhsRun): LogEntry[] {
+  const raw: any[] = [
+    ...(run?.errors || []).map((message) => ({ kind: 'error', reason: message })),
+    ...(run?.warnings || []),
+  ];
+  return raw.map((item) => {
+    if (typeof item === 'string') {
+      const match = item.match(/^跳过\s+(\S+)\s+(.+?)：([\s\S]*)$/);
+      if (match) {
+        const reason = match[3];
+        return {
+          kind: reason.includes('超出范围') ? 'time' : reason.includes('关键词') || reason.includes('排除词') ? 'relevance' : 'other',
+          note_id: match[1], title: match[2], reason,
+        };
+      }
+      return { kind: 'other', title: '', reason: item };
+    }
+    const reason = String(item.reason || '');
+    const kind = item.kind === 'time' || reason.includes('超出范围') ? 'time'
+      : item.kind === 'relevance' || reason.includes('关键词') || reason.includes('排除词') ? 'relevance'
+        : item.kind === 'error' ? 'error' : 'other';
+    return { kind: kind as LogEntry['kind'], title: String(item.title || ''), note_id: item.note_id, reason, at: item.at };
+  });
+}
+
+const logLabels: Record<LogEntry['kind'], string> = {
+  time: '时间范围外', relevance: '相关性不符', error: '采集失败', other: '其他',
+};
+
+function CollectionLogs({ run }: { run: XhsRun }) {
+  const logs = normalizeLogs(run);
+  if (!logs.length) return <Text size="sm" c="dimmed">本轮没有跳过或失败记录。</Text>;
+  const groups = (Object.keys(logLabels) as LogEntry['kind'][]).map((kind) => ({
+    kind, items: logs.filter((entry) => entry.kind === kind),
+  })).filter((group) => group.items.length);
+  return <Stack gap="xs">
+    <Group gap="xs">
+      {groups.map((group) => <Badge key={group.kind} variant="light" color={group.kind === 'error' ? 'red' : 'gray'}>
+        {logLabels[group.kind]} {group.items.length}
+      </Badge>)}
+    </Group>
+    {groups.map((group) => <details key={group.kind}>
+      <summary><Text size="sm" fw={600} component="span">{logLabels[group.kind]}（{group.items.length}）</Text></summary>
+      <Stack gap={4} mt="xs">
+        {group.items.map((entry, index) => <Group key={`${entry.note_id || index}-${index}`} gap="xs" align="start" wrap="nowrap">
+          <Text size="xs" c="dimmed" style={{ minWidth: 52, flexShrink: 0 }}>
+            {entry.note_id ? entry.note_id.slice(0, 6) : '—'}
+          </Text>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
+            <Text size="xs" c="dimmed">{entry.reason}</Text>
+          </div>
+        </Group>)}
+      </Stack>
+    </details>)}
+  </Stack>;
+}
+
 function candidateCount(run?: XhsRun) {
   if (!run || run.state === 'running') return '—';
   return run.new_candidates || (run.state === 'finished' ? 0 : '—');
@@ -84,8 +144,10 @@ function RunDetail({ runId }: { runId: string }) {
               {item.reason && <Text size="xs" c="dimmed">{item.reason}</Text>}</Table.Td>
           </Table.Tr>)}</Table.Tbody>
         </Table></Table.ScrollContainer> : <Text size="sm" c="dimmed">此批次无关键词覆盖记录。</Text>}
-        {!!(run.errors?.length || run.warnings?.length) && <details style={{ marginTop: 12 }}><summary>采集日志</summary>
-          {[...(run.errors || []), ...(run.warnings || [])].map((message, index) => <Text key={index} size="sm" c="dimmed">{message}</Text>)}</details>}
+        <Card withBorder mt="md" p="sm"><Group justify="space-between" mb="xs">
+          <Title order={3} size="h6">采集日志</Title>
+          <Text size="xs" c="dimmed">按原因分类，展开查看具体笔记</Text>
+        </Group><CollectionLogs run={run} /></Card>
       </Card>
     </>}
   </Stack>;

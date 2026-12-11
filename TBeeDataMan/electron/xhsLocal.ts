@@ -404,7 +404,12 @@ async function runCollect(
   if (!snapshot) return;
   const rawLimit = Math.max(options.limit * 3, 60);
   const errors: string[] = snapshot.errors as string[] || [];
-  const warnings: string[] = snapshot.warnings as string[] || [];
+  const warnings: Row[] = snapshot.warnings as Row[] || [];
+  const skip = (kind: string, noteId: string, title: string, reason: string): void => {
+    const entry: Row = { kind, note_id: noteId, title, reason, at: beijingIso() };
+    warnings.push(entry);
+    console.log('[xhs]', `${title || noteId}：${reason}`);
+  };
   let candidates = 0;
   let direct = 0;
 
@@ -452,14 +457,13 @@ async function runCollect(
       for (const post of result.posts) {
         if (termCount >= options.limit) break;
         if (!relevant(post)) {
-          const reason = `跳过 ${post.note_id} ${post.title.slice(0, 20)}：未命中关键词或命中排除词`;
-          warnings.push(reason); console.log('[xhs]', reason);
+          skip('relevance', post.note_id, post.title, '未命中关键词或命中排除词');
           continue;
         }
         const published = toStamp(post.extra.publish_time_end || post.publish_at);
         if (Number.isFinite(published) && (published < termSince.getTime() || published > termUntil.getTime())) {
-          const reason = `跳过 ${post.note_id} ${post.title.slice(0, 20)}：发布时间 ${beijingIso(published)} 超出范围 ${termSinceIso} ~ ${beijingIso(termUntil)}`;
-          warnings.push(reason); console.log('[xhs]', reason);
+          skip('time', post.note_id, post.title,
+            `发布时间 ${beijingIso(published).slice(0, 16).replace('T', ' ')}，不在 ${termSinceIso.slice(0, 16).replace('T', ' ')} ~ ${beijingIso(termUntil).slice(0, 16).replace('T', ' ')} 范围内`);
           continue;
         }
         const payload = {
