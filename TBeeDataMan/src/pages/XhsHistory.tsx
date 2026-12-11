@@ -43,6 +43,10 @@ const logLabels: Record<LogEntry['kind'], string> = {
   time: '时间范围外', relevance: '相关性不符', error: '采集失败', other: '其他',
 };
 
+function readable(value: string): string {
+  return value.replace(/(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/g, '$1 $2');
+}
+
 function CollectionLogs({ run }: { run: XhsRun }) {
   const logs = normalizeLogs(run);
   if (!logs.length) return <Text size="sm" c="dimmed">本轮没有跳过或失败记录。</Text>;
@@ -57,17 +61,34 @@ function CollectionLogs({ run }: { run: XhsRun }) {
     </Group>
     {groups.map((group) => <details key={group.kind}>
       <summary><Text size="sm" fw={600} component="span">{logLabels[group.kind]}（{group.items.length}）</Text></summary>
-      <Stack gap={4} mt="xs">
-        {group.items.map((entry, index) => <Group key={`${entry.note_id || index}-${index}`} gap="xs" align="start" wrap="nowrap">
-          <Text size="xs" c="dimmed" style={{ minWidth: 52, flexShrink: 0 }}>
-            {entry.note_id ? entry.note_id.slice(0, 6) : '—'}
-          </Text>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
-            <Text size="xs" c="dimmed">{entry.reason}</Text>
-          </div>
-        </Group>)}
-      </Stack>
+      <Table.ScrollContainer minWidth={700} mt="xs">
+        <Table withTableBorder withColumnBorders horizontalSpacing="sm" verticalSpacing="xs">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th style={{ width: 90 }}>笔记 ID</Table.Th>
+              <Table.Th style={{ width: '32%' }}>标题</Table.Th>
+              <Table.Th>未入库原因</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {group.items.map((entry, index) => <Table.Tr key={`${entry.note_id || index}-${index}`}>
+              <Table.Td>
+                <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                  {entry.note_id ? entry.note_id.slice(0, 6) : '—'}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dark" style={{ whiteSpace: 'nowrap' }} title={readable(entry.reason)}>
+                  {readable(entry.reason)}
+                </Text>
+              </Table.Td>
+            </Table.Tr>)}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
     </details>)}
   </Stack>;
 }
