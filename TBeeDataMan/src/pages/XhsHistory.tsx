@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Badge, Button, Card, Group, Loader, Modal, Pagination, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { IconArrowLeft } from '@tabler/icons-react';
@@ -57,6 +57,9 @@ function readable(value: string): string {
 }
 
 function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage }) {
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+  useEffect(() => { setPage(1); }, [coverage?.term, coverage?.project]);
   let logs = normalizeLogs(run);
   if (coverage) {
     const raw: any[] = run.warnings || [];
@@ -65,52 +68,50 @@ function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage
       ? entry.term === coverage.term && entry.project === coverage.project
       : true);
   }
-  if (!logs.length) return <Text size="sm" c="dimmed">本轮没有跳过或失败记录。</Text>;
-  const groups = (Object.keys(logLabels) as LogEntry['kind'][]).map((kind) => ({
-    kind, items: logs.filter((entry) => entry.kind === kind),
-  })).filter((group) => group.items.length);
+  if (!logs.length) return <Text size="sm" c="dimmed">该关键词没有入库或忽略记录。</Text>;
+  const totalPages = Math.ceil(logs.length / pageSize);
+  const current = Math.min(page, totalPages);
+  const visible = logs.slice((current - 1) * pageSize, current * pageSize);
   return <Stack gap="xs">
-    <Group gap="xs">
-      {groups.map((group) => <Badge key={group.kind} variant="light"
-        color={group.kind === 'ingested' ? 'teal' : group.kind === 'error' ? 'red' : 'gray'}>
-        {logLabels[group.kind]} {group.items.length}
-      </Badge>)}
+    <Table.ScrollContainer minWidth={620}>
+      <Table withTableBorder withColumnBorders horizontalSpacing="sm" verticalSpacing="xs">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th style={{ width: 90 }}>笔记 ID</Table.Th>
+            <Table.Th style={{ width: '32%' }}>标题</Table.Th>
+            <Table.Th>入库 / 忽略原因</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {visible.map((entry, index) => <Table.Tr key={`${entry.note_id || index}-${index}`}>
+            <Table.Td>
+              {entry.note_id && entry.url
+                ? <Button variant="subtle" size="compact-xs" p={0} style={{ whiteSpace: 'nowrap' }}
+                    title={`打开原帖：${entry.title || entry.note_id}`}
+                    onClick={() => window.electronAPI.xhsOpenNote(entry.url!)}>
+                    {entry.note_id.slice(0, 6)}
+                  </Button>
+                : <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>—</Text>}
+            </Table.Td>
+            <Table.Td>
+              <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
+            </Table.Td>
+            <Table.Td>
+              <Text size="sm" c="dark" style={{ whiteSpace: 'nowrap' }} title={readable(entry.reason)}>
+                <Badge size="xs" variant="light" color={entry.kind === 'ingested' ? 'teal' : 'gray'} mr={6}>
+                  {logLabels[entry.kind]}
+                </Badge>
+                {readable(entry.reason)}
+              </Text>
+            </Table.Td>
+          </Table.Tr>)}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+    <Group justify="space-between">
+      <Text size="xs" c="dimmed">共 {logs.length} 条</Text>
+      {totalPages > 1 && <Pagination size="sm" value={current} total={totalPages} onChange={setPage} />}
     </Group>
-    {groups.map((group) => <details key={group.kind}>
-      <summary><Text size="sm" fw={600} component="span">{logLabels[group.kind]}（{group.items.length}）</Text></summary>
-      <Table.ScrollContainer minWidth={700} mt="xs">
-        <Table withTableBorder withColumnBorders horizontalSpacing="sm" verticalSpacing="xs">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th style={{ width: 90 }}>笔记 ID</Table.Th>
-              <Table.Th style={{ width: '32%' }}>标题</Table.Th>
-              <Table.Th>入库 / 未入库原因</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {group.items.map((entry, index) => <Table.Tr key={`${entry.note_id || index}-${index}`}>
-              <Table.Td>
-                {entry.note_id && entry.url
-                  ? <Button variant="subtle" size="compact-xs" p={0} style={{ whiteSpace: 'nowrap' }}
-                      title={`打开原帖：${entry.title || entry.note_id}`}
-                      onClick={() => window.electronAPI.xhsOpenNote(entry.url!)}>
-                      {entry.note_id.slice(0, 6)}
-                    </Button>
-                  : <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>—</Text>}
-              </Table.Td>
-              <Table.Td>
-                <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
-              </Table.Td>
-              <Table.Td>
-                <Text size="sm" c="dark" style={{ whiteSpace: 'nowrap' }} title={readable(entry.reason)}>
-                  {readable(entry.reason)}
-                </Text>
-              </Table.Td>
-            </Table.Tr>)}
-          </Table.Tbody>
-        </Table>
-      </Table.ScrollContainer>
-    </details>)}
   </Stack>;
 }
 
