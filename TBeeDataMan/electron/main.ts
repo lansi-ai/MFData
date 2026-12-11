@@ -23,8 +23,6 @@ let xhsProcess: any = null;
 let xhsServiceProcess: any = null;
 let xhsServicePromise: Promise<{ ok: boolean; error?: string }> | null = null;
 let xhsServiceLogs: string[] = [];
-const XHS_DEFAULT_SERVER = 'https://59.110.28.245:8443';
-const XHS_DEFAULT_TOKEN = 'QnWKQs71iy-kaULxlxZsGlyArkfmNeUH';
 const XHS_DEFAULT_PROJECT = 'E:\\Projects\\XHSYQ';
 const XHS_DEFAULT_PORT = 18010;
 
@@ -32,8 +30,8 @@ function getXhsConfig() {
   const c = loadConfig();
   return {
     mode: String(c.xhsMode || 'local'),
-    server: String(c.xhsServer || XHS_DEFAULT_SERVER).replace(/\/$/, ''),
-    token: String(c.xhsToken || XHS_DEFAULT_TOKEN),
+    server: String(c.xhsServer || '').replace(/\/$/, ''),
+    token: String(c.xhsToken || ''),
     project: String(c.xhsProjectPath || XHS_DEFAULT_PROJECT),
     maxTerms: Number(c.xhsMaxTerms || 10),
     localPort: Number(c.xhsLocalPort || XHS_DEFAULT_PORT),
@@ -902,8 +900,8 @@ function setupIPC() {
       deepseekApiKey: c.deepseekApiKey || '', theme: c.theme || 'light',
       fontScale: Number(c.fontScale || 100),
       uiScale: Number(c.uiScale || 100),
-      xhsServer: c.xhsServer || XHS_DEFAULT_SERVER,
-      xhsToken: c.xhsToken || XHS_DEFAULT_TOKEN,
+      xhsServer: c.xhsServer || '',
+      xhsToken: c.xhsToken || '',
       xhsProjectPath: c.xhsProjectPath || XHS_DEFAULT_PROJECT,
       xhsMaxTerms: Number(c.xhsMaxTerms || 10),
       xhsMode: c.xhsMode || 'local',
