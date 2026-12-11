@@ -276,8 +276,7 @@ function history(payload: Record<string, unknown>): unknown {
     )?.n || 0);
     const excluded = Number(xhsGet<Row>(
       "select count(*) n from collection_candidates where run_id = ? and verdict = 'noise'", [row.id],
-    )?.n || 0) + (snapshot.warnings || []).filter((item: any) =>
-      typeof item !== 'object' || item?.kind !== 'ingested').length;
+    )?.n || 0) + (snapshot.warnings || []).filter((item: any) => typeof item === 'string').length;
     return { id: row.id, ...snapshot, ingested, excluded };
   });
   return { total, items };
@@ -484,16 +483,10 @@ async function runCollect(
       let termCount = 0;
       for (const post of result.posts) {
         if (termCount >= options.limit) break;
-        if (!relevant(post)) {
-          skip('relevance', post.note_id, post.title, '未命中关键词或命中排除词', post.url);
-          continue;
-        }
-        const published = toStamp(post.extra.publish_time_end || post.publish_at);
-        if (Number.isFinite(published) && (published < termSince.getTime() || published > termUntil.getTime())) {
-          skip('time', post.note_id, post.title,
-            `发布时间 ${beijingIso(published).slice(0, 16).replace('T', ' ')}，不在 ${termSinceIso.slice(0, 16).replace('T', ' ')} ~ ${beijingIso(termUntil).slice(0, 16).replace('T', ' ')} 范围内`, post.url);
-          continue;
-        }
+        const existing = xhsGet<Row>(
+          'select id, verdict from collection_candidates where scope = ? and note_id = ?', [scope, post.note_id],
+        );
+        if (existing) { termCount += 1; continue; }
         const payload = {
           note_id: post.note_id, keyword: term.word, title: post.title, content: post.content,
           author: post.author, url: post.url, publish_at: post.publish_at, likes: post.likes,
@@ -501,13 +494,32 @@ async function runCollect(
           extra: post.extra,
         };
         const guidance = {
-          recommendation: relevant(post) ? 'keep' : 'uncertain', sentiment: 'neutral', score: 0,
+          recommendation: 'keep', sentiment: 'neutral', score: 0,
           source: 'rules', reason: '本机采集，按卡片标题分流', tags: [],
         };
-        const existing = xhsGet<Row>(
-          'select id, verdict from collection_candidates where scope = ? and note_id = ?', [scope, post.note_id],
-        );
-        if (existing) { termCount += 1; continue; }
+        const exclude = (reason: string, kind: string): void => {
+          skip(kind, post.note_id, post.title, reason, post.url);
+          xhsBatch(() => {
+            xhsRun(
+              `insert into collection_candidates
+                 (run_id, scope, note_id, group_id, keyword, payload, guidance, verdict)
+               values (?, ?, ?, ?, ?, ?, ?, 'noise')`,
+              [runId, scope, post.note_id, term.group_id, term.word, JSON.stringify(payload),
+                JSON.stringify({ ...guidance, recommendation: 'noise', source: 'system', reason })],
+            );
+          });
+        };
+        if (!relevant(post)) {
+          exclude('未命中关键词或命中排除词', 'relevance');
+          termCount += 1;
+          continue;
+        }
+        const published = toStamp(post.extra.publish_time_end || post.publish_at);
+        if (Number.isFinite(published) && (published < termSince.getTime() || published > termUntil.getTime())) {
+          exclude(`发布时间 ${beijingIso(published).slice(0, 16).replace('T', ' ')}，不在 ${termSinceIso.slice(0, 16).replace('T', ' ')} ~ ${beijingIso(termUntil).slice(0, 16).replace('T', ' ')} 范围内`, 'time');
+          termCount += 1;
+          continue;
+        }
         xhsBatch(() => {
           if (term.trusted || relevant(post)) {
             const postId = ensurePost(payload, term.group_id, 'neutral', 0, payload.extra);
@@ -911,11 +923,30 @@ export function localDeletePost(payload: Record<string, unknown>): { deleted: bo
   const id = Number(payload.id);
   const post = xhsGet<Row>('select id from posts where id = ?', [id]);
   if (!post) throw new Error('笔记不存在');
+  const candidate = xhsGet<Row>('select * from collection_candidates where post_id = ?', [id]);
   xhsBatch(() => {
     xhsRun('delete from note_followups where post_id = ?', [id]);
     xhsRun('delete from post_groups where post_id = ?', [id]);
     xhsRun('delete from group_post_noise where post_id = ?', [id]);
-    xhsRun('update collection_candidates set post_id = null where post_id = ?', [id]);
+    if (candidate) {
+      const guidance = json(candidate.guidance);
+      xhsRun('update collection_candidates set verdict = ?, post_id = null, guidance = ? where id = ?', [
+        'noise', JSON.stringify({ ...guidance, recommendation: 'noise', source: 'manual', reason: '人工删除' }), candidate.id,
+      ]);
+      const snapshot = xhsGet<Row>('select snapshot from collection_runs where id = ?', [candidate.run_id]);
+      if (snapshot) {
+        const value = json(snapshot.snapshot, {});
+        const warnings = value.warnings || [];
+        warnings.push({
+          kind: 'ignored', note_id: candidate.note_id, title: json(candidate.payload).title || '',
+          reason: '人工删除，移入已忽略', url: json(candidate.payload).url || '', at: beijingIso(),
+        });
+        value.warnings = warnings;
+        xhsRun('update collection_runs set snapshot = ? where id = ?', [JSON.stringify(value), candidate.run_id]);
+      }
+    } else {
+      xhsRun('update collection_candidates set post_id = null where post_id = ?', [id]);
+    }
     xhsRun('delete from posts where id = ?', [id]);
   });
   return { deleted: true };

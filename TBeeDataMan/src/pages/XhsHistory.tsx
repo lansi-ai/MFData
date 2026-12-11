@@ -12,7 +12,7 @@ function RunBadge({ run }: { run: XhsRun }) {
   return <Badge variant="light" color={runColor[run.state]}>{status || run.state}</Badge>;
 }
 
-type LogEntry = { kind: 'ingested' | 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string };
+type LogEntry = { kind: 'ingested' | 'ignored' | 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string };
 
 function normalizeLogs(run?: XhsRun): LogEntry[] {
   const raw: any[] = [
@@ -34,7 +34,8 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
     }
     const reason = String(item.reason || '');
     const kind = item.kind === 'ingested' ? 'ingested'
-      : item.kind === 'time' || reason.includes('超出范围') ? 'time'
+      : item.kind === 'ignored' ? 'ignored'
+        : item.kind === 'time' || reason.includes('超出范围') ? 'time'
         : item.kind === 'relevance' || reason.includes('关键词') || reason.includes('排除词') ? 'relevance'
           : item.kind === 'error' ? 'error' : 'other';
     const noteId = String(item.note_id || '');
@@ -47,7 +48,7 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
 }
 
 const logLabels: Record<LogEntry['kind'], string> = {
-  ingested: '已入库', time: '时间范围外', relevance: '相关性不符', error: '采集失败', other: '其他',
+  ingested: '已入库', ignored: '已忽略', time: '时间范围外', relevance: '相关性不符', error: '采集失败', other: '其他',
 };
 
 function readable(value: string): string {

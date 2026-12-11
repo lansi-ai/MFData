@@ -324,7 +324,7 @@ function NoteDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
               <Button size="xs" variant="light" loading={manageBusy}
                 disabled={sentiment === note.sentiment} onClick={saveSentiment}>保存情感</Button>
               <Button size="xs" variant="light" color="red" disabled={manageBusy}
-                onClick={() => setConfirmDelete(true)}>删除笔记</Button>
+                onClick={() => setConfirmDelete(true)}>移入已忽略</Button>
             </Group>
             <Text size="xs" c="dimmed">修改情感或删除后，看板统计会同步更新。</Text>
           </Stack>
@@ -371,7 +371,7 @@ function NoteDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
     </Modal>
     <Modal opened={confirmDelete} onClose={() => !manageBusy && setConfirmDelete(false)} title="删除笔记" centered>
       <Stack gap="sm">
-        <Text size="sm">确定从正式笔记库删除这条笔记吗？关联的处理状态和复核记录会保留，但笔记不可恢复。</Text>
+        <Text size="sm">确定移除这条笔记吗？它会从看板消失并进入「已忽略」，原因记为「人工删除」，之后仍可查看和复核。</Text>
         {error && <Alert color="red">{error}</Alert>}
         <Group justify="end">
           <Button variant="default" disabled={manageBusy} onClick={() => setConfirmDelete(false)}>取消</Button>
@@ -670,11 +670,6 @@ export default function XhsNotes() {
             disabled={bulkBusy} onChange={(event) => selectOne(item, event.currentTarget.checked)} />}
           <Stack gap={4} style={{ minWidth: 0, flex: '1 1 250px' }}>
             <Group gap="xs"><Sentiment value={item.sentiment} />
-              <AiBadge review={aiResult(item)} />
-              {!kept && <Badge variant="light" color={item.content_fetched ? 'teal' : 'gray'}>
-                {item.content_fetched ? '已采集内容' : '未采集内容'}
-              </Badge>}
-              {isInAiBatch(item) && <Badge color="violet" variant="outline">AI 复核中</Badge>}
               {item.sentiment === 'negative' && kept && <FollowupBadge value={item.followup} />}
               <Text size="xs" c="dimmed">{(item.projects || [item.keyword]).filter(Boolean).join('、')}</Text></Group>
             <Text fw={650} className="xhs-wrap">{item.title || '无标题'}</Text>
