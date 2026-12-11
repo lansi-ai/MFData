@@ -12,7 +12,38 @@ function RunBadge({ run }: { run: XhsRun }) {
   return <Badge variant="light" color={runColor[run.state]}>{status || run.state}</Badge>;
 }
 
-type LogEntry = { kind: 'ingested' | 'ignored' | 'duplicate' | 'time' | 'relevance' | 'error' | 'other'; title: string; note_id?: string; url?: string; reason: string; at?: string; term?: string; project?: string };
+type LogEntry = {
+  kind: 'ingested' | 'ignored' | 'duplicate' | 'time' | 'relevance' | 'error' | 'other';
+  title: string; note_id?: string; url?: string; reason: string; at?: string;
+  term?: string; project?: string; publish_at?: string;
+};
+
+function timeOf(value?: string): string {
+  if (!value) return '';
+  return String(value).slice(0, 16).replace('T', ' ');
+}
+
+function publishFromReason(reason: string): string {
+  const match = reason.match(/发布时间\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})/);
+  return match ? `${match[1]} ${match[2]}` : '';
+}
+
+function shortReason(entry: LogEntry): string {
+  switch (entry.kind) {
+    case 'ingested': return '';
+    case 'duplicate': return '已存在，去重跳过';
+    case 'time': {
+      if (entry.reason.includes('早于')) return '早于采集范围';
+      if (entry.reason.includes('晚于')) return '晚于采集范围';
+      return '超出采集范围';
+    }
+    case 'relevance':
+      return entry.reason.includes('排除词') ? '命中排除词' : '未命中项目关键词';
+    case 'ignored': return '人工忽略';
+    case 'error': return entry.reason.slice(0, 60);
+    default: return entry.reason.slice(0, 60);
+  }
+}
 
 function normalizeLogs(run?: XhsRun): LogEntry[] {
   const raw: any[] = [
@@ -44,6 +75,7 @@ function normalizeLogs(run?: XhsRun): LogEntry[] {
       kind: kind as LogEntry['kind'], title: String(item.title || ''), note_id: noteId,
       url: String(item.url || (noteId ? `https://www.xiaohongshu.com/explore/${noteId}` : '')),
       reason, at: item.at, term: item.term, project: item.project,
+      publish_at: String(item.publish_at || publishFromReason(reason)),
     };
   });
 }
@@ -79,7 +111,8 @@ function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage
     <Group justify="space-between">
       <Select size="xs" aria-label="日志分类" placeholder="全部分类" clearable
         value={kindFilter || null} onChange={(value) => { setKindFilter(value || ''); setPage(1); }}
-        data={kinds.map((kind) => ({ value: kind, label: logLabels[kind] }))} />
+        data={kinds.map((kind) => ({ value: kind, label: logLabels[kind] }))}
+        w={180} />
       <Text size="xs" c="dimmed">共 {logs.length} 条</Text>
     </Group>
     <Table.ScrollContainer minWidth={620}>
@@ -87,40 +120,42 @@ function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage
         <Table.Thead>
           <Table.Tr>
             <Table.Th style={{ width: 90 }}>笔记 ID</Table.Th>
-            <Table.Th style={{ width: '32%' }}>标题</Table.Th>
-            <Table.Th>入库 / 忽略原因</Table.Th>
+            <Table.Th>标题</Table.Th>
+            <Table.Th style={{ width: 150 }}>发布时间</Table.Th>
+            <Table.Th style={{ width: 220 }}>结果</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {visible.map((entry, index) => <Table.Tr key={`${entry.note_id || index}-${index}`}>
-            <Table.Td>
-              {entry.note_id && entry.url
-                ? <Button variant="subtle" size="compact-xs" p={0} style={{ whiteSpace: 'nowrap' }}
-                    title={`打开原帖：${entry.title || entry.note_id}`}
-                    onClick={() => window.electronAPI.xhsOpenNote(entry.url!)}>
-                    {entry.note_id.slice(0, 6)}
-                  </Button>
-                : <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>—</Text>}
-            </Table.Td>
-            <Table.Td>
-              <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
-            </Table.Td>
-            <Table.Td>
-              <Text size="sm" c="dark" style={{ whiteSpace: 'nowrap' }}>
-                <Badge size="xs" variant="light" color={entry.kind === 'ingested' ? 'teal' : 'gray'} mr={6}>
-                  {logLabels[entry.kind]}
-                </Badge>
-                {(() => {
-                  const reason = readable(entry.reason);
-                  const generic = [
-                    logLabels[entry.kind], '未命中关键词或命中排除词', '笔记已存在，去重跳过',
-                    '人工删除，移入已忽略', '人工确认保留入库',
-                  ];
-                  return generic.includes(reason) ? '' : reason;
-                })()}
-              </Text>
-            </Table.Td>
-          </Table.Tr>)}
+          {visible.map((entry, index) => {
+            const brief = shortReason(entry);
+            return <Table.Tr key={`${entry.note_id || index}-${index}`}>
+              <Table.Td>
+                {entry.note_id && entry.url
+                  ? <Button variant="subtle" size="compact-xs" p={0} style={{ whiteSpace: 'nowrap' }}
+                      title={`打开原帖：${entry.title || entry.note_id}`}
+                      onClick={() => window.electronAPI.xhsOpenNote(entry.url!)}>
+                      {entry.note_id.slice(0, 6)}
+                    </Button>
+                  : <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>—</Text>}
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                  {entry.publish_at ? timeOf(entry.publish_at) : '—'}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Group gap={6} wrap="nowrap">
+                  <Badge size="xs" variant="light" color={entry.kind === 'ingested' ? 'teal' : 'gray'}>
+                    {logLabels[entry.kind]}
+                  </Badge>
+                  {brief && <Text size="xs" c="dark" style={{ whiteSpace: 'nowrap' }}>{brief}</Text>}
+                </Group>
+              </Table.Td>
+            </Table.Tr>;
+          })}
         </Table.Tbody>
       </Table>
     </Table.ScrollContainer>
@@ -218,11 +253,16 @@ function RunDetail({ runId }: { runId: string }) {
         <Text size="xs" c="dimmed" mt="sm">点击上方关键词行，查看该关键词的入库与忽略明细。</Text>
         <Modal opened={!!activeCoverage} onClose={() => setActiveCoverage(null)} centered size={1400}
           styles={{ content: { width: '92vw', maxWidth: 1400 } }}
-          title={<Group gap="xs">
-            <Text>{activeCoverage?.project} · {activeCoverage?.term}</Text>
-            <Badge variant="light" color="teal">入库 {activeCoverage?.ingested ?? 0}</Badge>
-            <Badge variant="light" color="gray">忽略 {activeCoverage?.ignored ?? 0}</Badge>
-          </Group>}>
+          title={<Stack gap={4}>
+            <Group gap="xs">
+              <Text>{activeCoverage?.project} · {activeCoverage?.term}</Text>
+              <Badge variant="light" color="teal">入库 {activeCoverage?.ingested ?? 0}</Badge>
+              <Badge variant="light" color="gray">忽略 {activeCoverage?.ignored ?? 0}</Badge>
+            </Group>
+            {activeCoverage && <Text size="xs" c="dimmed">
+              采集范围 {xhsTime(activeCoverage.since)} ~ {xhsTime(activeCoverage.until)} · 共采集 {activeCoverage.total ?? 0} 条
+            </Text>}
+          </Stack>}>
           {activeCoverage && run && <CollectionLogs run={run} coverage={activeCoverage} />}
         </Modal>
       </Card>

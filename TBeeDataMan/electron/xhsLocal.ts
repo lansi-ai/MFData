@@ -534,8 +534,8 @@ async function runCollect(
           'select id, verdict from collection_candidates where scope = ? and note_id = ?', [scope, post.note_id],
         );
         if (existing) {
-          skip('duplicate', post.note_id, post.title, '笔记已存在，去重跳过', post.url,
-            { term: term.word, project: term.group_name });
+          skip('duplicate', post.note_id, post.title, '已存在，去重跳过', post.url,
+            { term: term.word, project: term.group_name, publish_at: post.publish_at });
           termCount += 1;
           continue;
         }
@@ -549,8 +549,9 @@ async function runCollect(
           recommendation: 'keep', sentiment: 'neutral', score: 0,
           source: 'rules', reason: '本机采集，按卡片标题分流', tags: [],
         };
-        const exclude = (reason: string, kind: string): void => {
-          skip(kind, post.note_id, post.title, reason, post.url, { term: term.word, project: term.group_name });
+        const exclude = (reason: string, kind: string, publishAt = ''): void => {
+          skip(kind, post.note_id, post.title, reason, post.url,
+            { term: term.word, project: term.group_name, publish_at: publishAt || post.publish_at });
           xhsBatch(() => {
             xhsRun(
               `insert into collection_candidates
@@ -562,13 +563,13 @@ async function runCollect(
           });
         };
         if (!relevant(post)) {
-          exclude('未命中关键词或命中排除词', 'relevance');
+          exclude('未命中项目关键词或命中排除词', 'relevance', post.publish_at);
           termCount += 1;
           continue;
         }
         const published = toStamp(post.extra.publish_time_end || post.publish_at);
         if (Number.isFinite(published) && (published < termSince.getTime() || published > termUntil.getTime())) {
-          exclude(`发布时间 ${beijingIso(published).slice(0, 16).replace('T', ' ')}，不在 ${termSinceIso.slice(0, 16).replace('T', ' ')} ~ ${beijingIso(termUntil).slice(0, 16).replace('T', ' ')} 范围内`, 'time');
+          exclude(published < termSince.getTime() ? '早于采集范围' : '晚于采集范围', 'time', beijingIso(published));
           termCount += 1;
           continue;
         }
@@ -588,7 +589,7 @@ async function runCollect(
                 term.trusted
                   ? `关键词「${term.word}」为可信任，搜索结果直接入库`
                   : `卡片标题命中关键词「${term.word}」，直接入库`, post.url,
-                { term: term.word, project: term.group_name });
+                { term: term.word, project: term.group_name, publish_at: post.publish_at });
             }
           } else {
             xhsRun(
