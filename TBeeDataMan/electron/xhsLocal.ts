@@ -290,6 +290,19 @@ function run(payload: Record<string, unknown>): unknown {
   const live = collectState.running && collectState.runId === id && collectState.snapshot
     ? { ...snapshot, ...collectState.snapshot } : snapshot;
   const warnings = (live.warnings || []) as Row[];
+  const candidateIndex = new Map<string, Row>();
+  for (const candidate of xhsAll<Row>(
+    'select note_id, keyword, group_id from collection_candidates where run_id = ?', [id],
+  )) {
+    candidateIndex.set(String(candidate.note_id || ''), candidate);
+  }
+  for (const entry of warnings) {
+    if (entry.term) continue;
+    const candidate = candidateIndex.get(String(entry.note_id || ''));
+    if (!candidate) continue;
+    entry.term = String(candidate.keyword || '');
+    entry.project = String(xhsGet<Row>('select name from monitor_groups where id = ?', [candidate.group_id], 'config')?.name || '');
+  }
   const known = new Set(warnings.filter((item) => item.kind === 'ingested').map((item) => String(item.note_id || '')));
   for (const candidate of xhsAll<Row>(
     "select note_id, keyword, group_id, payload, guidance from collection_candidates where run_id = ? and verdict = 'kept'", [id],
@@ -337,6 +350,7 @@ function run(payload: Record<string, unknown>): unknown {
     Object.assign(item, {
       ingested, pending, ignored, ignored_time: ignoredTime,
       ignored_relevance: ignoredRelevance, ignored_manual: ignoredManual, duplicates,
+      total: ingested + pending + ignored + duplicates,
     });
   }
   live.coverage = coverage;

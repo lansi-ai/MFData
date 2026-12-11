@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Alert, Badge, Button, Card, Group, Loader, Modal, Pagination, Progress, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Card, Group, Loader, Modal, Pagination, Progress, Select, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { IconArrowLeft } from '@tabler/icons-react';
 import XhsCollectionActions from '../components/XhsCollectionActions';
 import { runColor, runLabel, useXhsResource, xhs, xhsNotesPath, xhsTime } from '../utils/xhsWorkbench';
@@ -58,8 +58,9 @@ function readable(value: string): string {
 
 function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage }) {
   const [page, setPage] = useState(1);
+  const [kindFilter, setKindFilter] = useState('');
   const pageSize = 20;
-  useEffect(() => { setPage(1); }, [coverage?.term, coverage?.project]);
+  useEffect(() => { setPage(1); setKindFilter(''); }, [coverage?.term, coverage?.project]);
   let logs = normalizeLogs(run);
   if (coverage) {
     const raw: any[] = run.warnings || [];
@@ -69,10 +70,18 @@ function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage
       : true);
   }
   if (!logs.length) return <Text size="sm" c="dimmed">该关键词没有入库或忽略记录。</Text>;
+  const kinds = (Object.keys(logLabels) as LogEntry['kind'][]).filter((kind) => logs.some((entry) => entry.kind === kind));
+  if (kindFilter) logs = logs.filter((entry) => entry.kind === kindFilter);
   const totalPages = Math.ceil(logs.length / pageSize);
   const current = Math.min(page, totalPages);
   const visible = logs.slice((current - 1) * pageSize, current * pageSize);
   return <Stack gap="xs">
+    <Group justify="space-between">
+      <Select size="xs" aria-label="日志分类" placeholder="全部分类" clearable
+        value={kindFilter || null} onChange={(value) => { setKindFilter(value || ''); setPage(1); }}
+        data={kinds.map((kind) => ({ value: kind, label: logLabels[kind] }))} />
+      <Text size="xs" c="dimmed">共 {logs.length} 条</Text>
+    </Group>
     <Table.ScrollContainer minWidth={620}>
       <Table withTableBorder withColumnBorders horizontalSpacing="sm" verticalSpacing="xs">
         <Table.Thead>
@@ -97,21 +106,27 @@ function CollectionLogs({ run, coverage }: { run: XhsRun; coverage?: XhsCoverage
               <Text size="sm" lineClamp={1} title={entry.title}>{entry.title || '（无标题）'}</Text>
             </Table.Td>
             <Table.Td>
-              <Text size="sm" c="dark" style={{ whiteSpace: 'nowrap' }} title={readable(entry.reason)}>
+              <Text size="sm" c="dark" style={{ whiteSpace: 'nowrap' }}>
                 <Badge size="xs" variant="light" color={entry.kind === 'ingested' ? 'teal' : 'gray'} mr={6}>
                   {logLabels[entry.kind]}
                 </Badge>
-                {readable(entry.reason)}
+                {(() => {
+                  const reason = readable(entry.reason);
+                  const generic = [
+                    logLabels[entry.kind], '未命中关键词或命中排除词', '笔记已存在，去重跳过',
+                    '人工删除，移入已忽略', '人工确认保留入库',
+                  ];
+                  return generic.includes(reason) ? '' : reason;
+                })()}
               </Text>
             </Table.Td>
           </Table.Tr>)}
         </Table.Tbody>
       </Table>
     </Table.ScrollContainer>
-    <Group justify="space-between">
-      <Text size="xs" c="dimmed">共 {logs.length} 条</Text>
-      {totalPages > 1 && <Pagination size="sm" value={current} total={totalPages} onChange={setPage} />}
-    </Group>
+    {totalPages > 1 && <Group justify="flex-end">
+      <Pagination size="sm" value={current} total={totalPages} onChange={setPage} />
+    </Group>}
   </Stack>;
 }
 
@@ -192,7 +207,7 @@ function RunDetail({ runId }: { runId: string }) {
                   {item.state === 'covered' ? '已覆盖' : item.state === 'pending' ? '待确认' : item.state === 'gap' ? '覆盖不足' : '失败'}
                 </Badge>
                 <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
-                  入库 {item.ingested ?? 0} · 忽略 {item.ignored ?? 0}
+                  采集 {item.total ?? 0} · 入库 {item.ingested ?? 0} · 忽略 {item.ignored ?? 0}
                   （时间外 {item.ignored_time ?? 0} · 相关性 {item.ignored_relevance ?? 0} · 人工 {item.ignored_manual ?? 0} · 去重 {item.duplicates ?? 0}）
                 </Text>
               </Group>
@@ -201,7 +216,8 @@ function RunDetail({ runId }: { runId: string }) {
           </Table.Tr>)}</Table.Tbody>
         </Table></Table.ScrollContainer> : <Text size="sm" c="dimmed">此批次无关键词覆盖记录。</Text>}
         <Text size="xs" c="dimmed" mt="sm">点击上方关键词行，查看该关键词的入库与忽略明细。</Text>
-        <Modal opened={!!activeCoverage} onClose={() => setActiveCoverage(null)} centered size="xl"
+        <Modal opened={!!activeCoverage} onClose={() => setActiveCoverage(null)} centered size={1400}
+          styles={{ content: { width: '92vw', maxWidth: 1400 } }}
           title={<Group gap="xs">
             <Text>{activeCoverage?.project} · {activeCoverage?.term}</Text>
             <Badge variant="light" color="teal">入库 {activeCoverage?.ingested ?? 0}</Badge>
